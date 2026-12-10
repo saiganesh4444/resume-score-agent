@@ -51,6 +51,12 @@ the parser now builds a document model (`src/doc.rs`):
   starts lowercase, starts with a connector word, starts with a number, or
   breaks a hyphenated word. Two bullets are never joined just because the first
   one is long.
+- **PDF spacing repair**: `pdf-extract` often returns `Nov 2 0 2 5` or `Ma y
+  2026`. A safe repair pass joins digits, a leading single letter and a trailing
+  single letter, so dates, phone numbers, metrics and roles are found. It never
+  joins real words such as "for a team".
+- **Work years** come from dated roles only. A graduation year no longer counts
+  as work experience, so the length band and the section order stay correct.
 - **Sections, roles, bullets**: headings are found by keyword, by ALL-CAPS
   short label, or by shape; dated role lines split the bullets into roles.
 - **Honest warnings**: if a PDF has no bullet characters or a file yields very

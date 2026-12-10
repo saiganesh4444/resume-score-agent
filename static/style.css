@@ -264,11 +264,9 @@ p:last-child { margin-bottom: 0; }
 }
 
 .dropzone {
-  margin: 26px 0 18px;
+  margin: 26px 0 14px;
   padding: 42px 24px;
   border: 1px dashed var(--ink-soft);
-  background:
-    repeating-linear-gradient(to bottom, transparent 0 27px, var(--rule-soft) 27px 28px);
   text-align: center;
   cursor: pointer;
 }
@@ -290,6 +288,26 @@ p:last-child { margin-bottom: 0; }
 }
 
 .dz-sub u { text-decoration-color: var(--proof); text-underline-offset: 3px; cursor: pointer; }
+
+.sample-row {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.link-btn {
+  font-family: var(--sans);
+  font-size: 13.5px;
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--proof);
+  text-underline-offset: 3px;
+}
+.link-btn:hover { color: var(--ink); }
 
 .paste { margin-bottom: 22px; }
 
@@ -749,6 +767,13 @@ textarea::placeholder { color: #98a094; }
 
 .job-head p { font-size: 13.5px; color: var(--muted); margin: 0; max-width: 44ch; }
 
+.jt-title {
+  margin-top: 4px !important;
+  color: var(--ink-soft) !important;
+  font-family: var(--serif);
+  font-size: 14.5px !important;
+}
+
 .job-cols {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -828,6 +853,14 @@ textarea::placeholder { color: #98a094; }
   margin-top: 4px;
   font-size: 13px;
   color: var(--muted);
+}
+
+.empty-note {
+  padding: 18px 0;
+  font-size: 14px;
+  color: var(--ink-soft);
+  border-bottom: 1px solid var(--rule-soft);
+  max-width: 60ch;
 }
 
 .line-suggest {

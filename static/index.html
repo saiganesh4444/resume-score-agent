@@ -70,9 +70,13 @@
           <p class="dz-sub" id="dz-sub">PDF, DOCX or TXT up to 5 MB — or <u id="browse">browse</u></p>
         </div>
 
+        <p class="sample-row">
+          No file ready? <button type="button" class="link-btn" id="sample-btn">Load a sample resume</button>
+        </p>
+
         <details class="paste">
           <summary>Paste the text instead</summary>
-          <textarea id="paste-text" rows="6" placeholder="Paste your resume text here"></textarea>
+          <textarea id="paste-text" rows="6" aria-label="Resume text" placeholder="Paste your resume text here"></textarea>
         </details>
 
         <fieldset class="modes" role="group" aria-label="Scoring mode">
@@ -181,7 +185,10 @@
       <section class="job" id="job-target" hidden>
         <div class="job-head">
           <div class="job-score"><span id="jt-relevancy">0</span><small>% keyword overlap</small></div>
-          <p>How much of the posting's language appears in your resume.</p>
+          <div>
+            <p>How much of the posting's language appears in your resume.</p>
+            <p class="jt-title" id="jt-title" hidden></p>
+          </div>
         </div>
         <div class="job-cols">
           <div>

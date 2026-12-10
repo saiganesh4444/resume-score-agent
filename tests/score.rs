@@ -124,6 +124,57 @@ fn job_match_rewards_a_required_skill() {
 }
 
 #[test]
+fn education_year_is_not_work_experience() {
+    let text = "SUMMARY\nAnalyst.\n\nEXPERIENCE\n\
+Data Analyst — Acme    Jan 2024 – Present\n\
+• Built a dashboard that tracked 120 stores and cut reporting time by 8 hours\n\n\
+EDUCATION\nB.Tech — College    2019\n";
+    let r = score_resume(text, "", DocMeta::default());
+    assert!(
+        r.summary.years_experience <= 2,
+        "education year counted as work: {} years",
+        r.summary.years_experience
+    );
+}
+
+#[test]
+fn location_outside_the_us_is_recognised() {
+    let text = "PRIYA SHARMA\n\
+priya@example.com | +91 98765 43210 | Bengaluru, India\n\n\
+EXPERIENCE\nData Analyst — Acme    Jan 2024 – Present\n\
+• Built a dashboard that tracked 120 stores and cut reporting time by 8 hours\n";
+    let r = score_resume(text, "", DocMeta::default());
+    let contact = r
+        .categories
+        .iter()
+        .flat_map(|c| &c.checks)
+        .find(|k| k.id == "contact")
+        .expect("contact check");
+    assert!(
+        contact.score >= 9.0,
+        "contact scored {}: {}",
+        contact.score,
+        contact.detail
+    );
+}
+
+#[test]
+fn pdf_dates_feed_the_experience_level() {
+    let text = "EXPERIENCE\nData Analyst — Acme    Nov 2 0 2 4 – Present\n\
+• Built a dashboard that tracked 120 stores and cut reporting time by 8 hours\n";
+    let r = score_resume(
+        text,
+        "",
+        DocMeta { format: "pdf", ..DocMeta::default() },
+    );
+    assert!(
+        r.summary.years_experience >= 1,
+        "repaired dates did not reach the level check: {} years",
+        r.summary.years_experience
+    );
+}
+
+#[test]
 fn groups_are_on_a_ten_point_scale() {
     let resp = score_resume(STRONG, "", DocMeta::default());
     for c in &resp.categories {

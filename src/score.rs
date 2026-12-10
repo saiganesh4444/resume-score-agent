@@ -631,21 +631,64 @@ impl Level {
     }
 }
 
+/// The current year, taken from the system clock so the seniority level and
+/// the gap check do not age out when the calendar moves on.
+fn current_year() -> i32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    (1970 + (secs / 31_556_952) as i32).clamp(2000, 2100)
+}
+
+/// Years of work experience, measured from dated roles only.
+///
+/// Counting every year in the file made a 2026 graduation year look like a
+/// decade of work, which then changed the expected resume length and the
+/// "3+ years" section order rule.
 fn years_experience(text: &str) -> usize {
-    let lower = text.to_lowercase();
-    let present = lower.contains("present") || lower.contains("current");
-    let now = 2026i32;
+    let now = current_year();
     let mut min: Option<i32> = None;
     let mut max: Option<i32> = None;
-    for m in YEAR_RE.find_iter(text) {
-        if let Ok(y) = m.as_str().parse::<i32>() {
-            if (1980..=now).contains(&y) {
-                min = Some(min.map_or(y, |v: i32| v.min(y)));
-                max = Some(max.map_or(y, |v: i32| v.max(y)));
+    let mut any_present = false;
+
+    for line in text.lines() {
+        if is_education_line(line) || !is_role_header(line) {
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if lower.contains("present") || lower.contains("current") {
+            any_present = true;
+        }
+        for m in YEAR_RE.find_iter(line) {
+            if let Ok(y) = m.as_str().parse::<i32>() {
+                if (1980..=now).contains(&y) {
+                    min = Some(min.map_or(y, |v: i32| v.min(y)));
+                    max = Some(max.map_or(y, |v: i32| v.max(y)));
+                }
             }
         }
     }
-    let top = if present { now } else { max.unwrap_or(now) };
+
+    // No dated roles at all: fall back to the body, still skipping education.
+    if min.is_none() {
+        for line in text.lines() {
+            if is_education_line(line) {
+                continue;
+            }
+            for m in YEAR_RE.find_iter(line) {
+                if let Ok(y) = m.as_str().parse::<i32>() {
+                    if (1980..=now).contains(&y) {
+                        min = Some(min.map_or(y, |v: i32| v.min(y)));
+                        max = Some(max.map_or(y, |v: i32| v.max(y)));
+                    }
+                }
+            }
+        }
+    }
+
+    let top = if any_present { now } else { max.unwrap_or(now) };
     match min {
         Some(lo) => (top - lo).clamp(0, 45) as usize,
         None => 0,
@@ -931,12 +974,13 @@ fn role_year_ranges(lines: &[String]) -> Vec<(i32, i32)> {
         let Some(start) = years.first().copied() else {
             continue;
         };
+        let now = current_year();
         let end = if lower.contains("present") || lower.contains("current") {
-            2026
+            now
         } else {
             years.last().copied().unwrap_or(start)
         };
-        if start <= end && (1980..=2026).contains(&start) {
+        if start <= end && (1980..=now).contains(&start) {
             ranges.push((start, end));
         }
     }
@@ -1312,13 +1356,88 @@ fn has_phone(body: &str) -> bool {
         .any(|m| m.as_str().chars().filter(|c| c.is_ascii_digit()).count() >= 9)
 }
 
+/// Places a resume commonly lists. Used to accept a location outside the US;
+/// the old check only looked for a few US state codes, so "Bengaluru, India"
+/// was reported as a missing location.
+const PLACES: &[&str] = &[
+    "united states", "united kingdom", "united arab emirates", "new zealand", "south africa",
+    "india", "usa", "uae", "uk", "canada", "australia", "germany", "france", "netherlands",
+    "ireland", "singapore", "japan", "brazil", "mexico", "spain", "italy", "poland", "sweden",
+    "switzerland", "china", "hong kong", "malaysia", "indonesia", "philippines", "vietnam",
+    "nigeria", "kenya", "egypt", "israel", "turkey", "qatar", "saudi arabia", "pakistan",
+    "bangladesh", "sri lanka", "nepal", "telangana", "karnataka", "maharashtra", "tamil nadu",
+    "andhra pradesh", "kerala", "gujarat", "rajasthan", "punjab", "haryana", "uttar pradesh",
+    "california", "new york", "texas", "washington", "illinois", "massachusetts", "florida",
+    "georgia", "virginia", "ohio", "michigan", "arizona", "colorado", "oregon", "ontario",
+    "bengaluru", "bangalore", "hyderabad", "mumbai", "delhi", "new delhi", "pune", "chennai",
+    "kolkata", "london", "manchester", "berlin", "munich", "paris", "amsterdam", "dublin",
+    "toronto", "vancouver", "sydney", "melbourne", "dubai", "singapore city",
+];
+
+fn mentions_place(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    PLACES.iter().any(|place| {
+        if place.contains(' ') {
+            lower.contains(place)
+        } else {
+            lower
+                .split(|c: char| !c.is_alphabetic())
+                .any(|token| token == *place)
+        }
+    })
+}
+
+/// "Bengaluru, India" or "San Francisco, CA" — two capitalised words around
+/// one comma, with no digits (so a date range never matches).
+fn looks_like_place(part: &str) -> bool {
+    if part.chars().any(|c| c.is_ascii_digit()) || part.contains('@') {
+        return false;
+    }
+    let Some((city, region)) = part.split_once(',') else {
+        return false;
+    };
+    let (city, region) = (city.trim(), region.trim());
+    let starts_capital = |s: &str| {
+        s.split_whitespace()
+            .next()
+            .and_then(|w| w.chars().find(|c| c.is_alphabetic()))
+            .map(|c| c.is_uppercase())
+            .unwrap_or(false)
+    };
+    !city.is_empty()
+        && !region.is_empty()
+        && region.chars().count() <= 24
+        && starts_capital(city)
+        && starts_capital(region)
+}
+
+fn has_location(lines: &[String], body: &str) -> bool {
+    if body.to_lowercase().contains("remote") {
+        return true;
+    }
+    if lines.iter().take(3).any(|l| mentions_place(l)) {
+        return true;
+    }
+    for line in lines.iter().take(8) {
+        let contact_like = line.contains('@')
+            || line.contains('|')
+            || line.chars().filter(|c| c.is_ascii_digit()).count() >= 8;
+        if !contact_like {
+            continue;
+        }
+        for part in line.split(['|', '•', '·']) {
+            if looks_like_place(part.trim()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn check_contact(lines: &[String], body: &str) -> Check {
     let email = EMAIL_RE.is_match(body);
     let phone = has_phone(body);
-    let lower = body.to_lowercase();
-    let location = lower.contains(", ca") || lower.contains(", ny") || lower.contains(", tx")
-        || lower.contains(", wa") || lower.contains(", il") || lower.contains(", ma")
-        || lower.contains("remote") || lower.contains("united states") || lower.contains("usa");
+    let location = has_location(lines, body);
     let top = lines.iter().take(6).any(|l| l.contains('@'));
     let score = (email as u32 + phone as u32 + location as u32) as f64 / 3.0;
     let missing: Vec<&str> = [
@@ -2186,12 +2305,16 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
     // bullet that runs onto a second line is still one bullet.
     let doc = crate::doc::parse(text, meta.format);
     let lines: Vec<String> = doc.lines.clone();
-    let body = text.to_lowercase();
-    let word_count = words(text).len();
+    // Every check reads the repaired document, not the raw upload. PDF text
+    // extraction can leave spaces inside words, dates and numbers, and those
+    // artefacts used to hide roles, dates, years and keywords.
+    let cleaned = lines.join("\n");
+    let body = cleaned.to_lowercase();
+    let word_count = words(&cleaned).len();
     let bullets = doc.bullets.clone();
     let roles = doc.roles.clone();
-    let level = detect_level(text);
-    let years = years_experience(text);
+    let level = detect_level(&cleaned);
+    let years = years_experience(&cleaned);
     let has_job = job_description.chars().count() >= 60;
 
     let impact = vec![
@@ -2209,12 +2332,12 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         check_bullet_length(&bullets),
         check_bullets_per_role(&roles, &bullets),
         check_total_bullets(&bullets, &level),
-        check_summary(&lines, text),
+        check_summary(&lines, &cleaned),
         check_pronouns(&body),
         check_buzzwords(&body),
         check_filler(&body),
-        check_spelling(text),
-        check_spelling_style(text),
+        check_spelling(&cleaned),
+        check_spelling_style(&cleaned),
         check_tense(&roles),
         check_passive(&bullets),
         check_punctuation(&bullets),
@@ -2224,12 +2347,12 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         check_contact(&lines, &body),
         check_headings(&lines),
         check_layout(&lines, &meta),
-        check_hidden_text(text, &bullets),
+        check_hidden_text(&cleaned, &bullets),
         check_file_format(&meta, word_count),
         check_section_order(&lines, years),
         check_date_formats(&lines),
-        check_personal_details(&lines, text),
-        check_special_chars(text),
+        check_personal_details(&lines, &cleaned),
+        check_special_chars(&cleaned),
         check_header_footer(&meta),
     ];
 
@@ -2239,12 +2362,12 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         check_analytical(&body),
         check_communication(&body),
         check_initiative(&body),
-        check_progression(text, &lines, &roles),
+        check_progression(&cleaned, &lines, &roles),
         check_gaps(&lines),
     ];
 
     let jt = if has_job {
-        Some(keyword_target(text, job_description))
+        Some(keyword_target(&cleaned, job_description))
     } else {
         None
     };
@@ -2255,10 +2378,10 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
             check_must_have_skills(jt),
             check_exact_wording(&body, &job_description.to_lowercase()),
             title_check,
-            check_degree_years(job_description, text),
+            check_degree_years(job_description, &cleaned),
             check_related_terms(jt, &body),
             check_skills_in_experience(jt, &bullets),
-            check_required_focus(job_description, text),
+            check_required_focus(job_description, &cleaned),
         ];
         (Some(job), title)
     } else {

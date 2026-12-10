@@ -162,8 +162,9 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
                 }
                 if judged > 0.0 {
                     let mean = total / judged;
+                    let cleaned = document.lines.join("\n");
                     let job = if wants_job {
-                        ai::judge_job(job_for_scoring, &text, &document.bullets)
+                        ai::judge_job(job_for_scoring, &cleaned, &document.bullets)
                             .await
                             .map(|j| {
                                 let mut note = j.note.clone();

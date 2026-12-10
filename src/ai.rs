@@ -72,6 +72,13 @@ fn cache_put(key: String, value: String) {
     };
     let map = guard.get_or_insert_with(HashMap::new);
     map.insert(key, value);
+    // Keep the cache small: a long-lived install should not grow a file forever.
+    if map.len() > 500 {
+        let extra: Vec<String> = map.keys().take(map.len() - 500).cloned().collect();
+        for k in extra {
+            map.remove(&k);
+        }
+    }
     if let Some(dir) = cache_path().parent() {
         let _ = std::fs::create_dir_all(dir);
     }

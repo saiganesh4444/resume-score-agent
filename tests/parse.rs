@@ -59,6 +59,33 @@ fn pdf_fixture_parses_into_bullets() {
 }
 
 #[test]
+fn pdf_spacing_is_repaired() {
+    // pdf-extract inserts spaces inside numbers and words; this is a real
+    // sample of what it returned for a two-page resume.
+    let text = "EXPERIENCE\n\
+Agentic AI Intern — Datavalley India Pvt. Ltd.     Nov 2 0 2 5 – Ma r 2 0 2 6 | Remote\n\
+• Built workflows that reduced manual task handling by 4 0 %\n\
+• Processed 5 0 0 + queries per session\n";
+    let d = doc::parse(text, "pdf");
+    assert!(
+        d.lines.iter().any(|l| l.contains("Nov 2025") && l.contains("Mar 2026")),
+        "dates not repaired: {:#?}",
+        d.lines
+    );
+    assert_eq!(d.roles.len(), 1, "role not detected: {:#?}", d.lines);
+    assert_eq!(d.bullets.len(), 2);
+}
+
+#[test]
+fn repair_does_not_join_real_words() {
+    let text = "• Built dashboards for a team of a few people across 3 stores\n";
+    let d = doc::parse(text, "pdf");
+    let bullet = &d.bullets[0];
+    assert!(bullet.contains("for a team"), "joined a real word: {bullet}");
+    assert!(bullet.contains("of a few"), "joined a real word: {bullet}");
+}
+
+#[test]
 fn txt_upload_keeps_text() {
     let parsed = parse::parse_document("resume.txt", WRAPPED.as_bytes()).expect("txt should parse");
     assert!(parsed.text.contains("Acme Corp"));

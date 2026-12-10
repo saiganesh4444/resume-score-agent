@@ -249,6 +249,12 @@ function render(data) {
     $("jt-missing").innerHTML = (data.job_target.missing || []).map((k) => `<span class="kw">${esc(k)}</span>`).join("") || "<span class='kw'>none 🎯</span>";
     $("jt-match-count").textContent = (data.job_target.matched || []).length;
     $("jt-missing-count").textContent = (data.job_target.missing || []).length;
+    const titleEl = $("jt-title");
+    if (titleEl) {
+      const title = data.job_target.title_match;
+      titleEl.hidden = !title;
+      titleEl.textContent = title ? `Posting title: “${title}”` : "";
+    }
   } else {
     jt.hidden = true;
   }
@@ -283,6 +289,12 @@ function renderCategories(categories) {
 
 function renderLines(lines) {
   const wrap = $("line-list");
+  if (!lines.length) {
+    wrap.innerHTML = `
+      <p class="empty-note">No bullet points were found. The file may be a scan or a
+two-column design. Upload a DOCX or paste the text so each line can be checked.</p>`;
+    return;
+  }
   wrap.innerHTML = lines.map((l, idx) => {
     const body = l.ai_rewrite
       ? `<div class="line-suggest" id="suggest-${idx}">
@@ -583,6 +595,43 @@ document.addEventListener("keydown", (e) => {
     showSection("drop");
     setActiveNav("#home");
   }
+});
+
+/* ---------------- sample resume ---------------- */
+const SAMPLE_RESUME = `PRIYA SHARMA
+priya.sharma@example.com | +91 98765 43210 | Bengaluru, India | linkedin.com/in/priyasharma
+
+SUMMARY
+Data analyst with three years of experience building dashboards, automating reports and turning messy data into decisions for retail teams.
+
+EXPERIENCE
+Data Analyst — Northwind Retail    Jan 2024 – Present
+• Built a Power BI dashboard that tracked sales for 120 stores and cut weekly reporting time by 8 hours
+• Automated a Python pipeline that cleaned 500,000 transaction records each night with 99.5% accuracy
+• Partnered with three department heads to define 12 KPIs, which lifted forecast accuracy by 18%
+• Trained four analysts on SQL best practices and reduced recurring query errors by 40%
+
+Junior Analyst — Bright Logistics    Jun 2022 – Dec 2023
+• Migrated 14 legacy Excel reports into one Power BI model and saved 20 hours of manual work each month
+• Designed a SQL data quality check that caught 3,200 duplicate records before month-end close
+
+PROJECTS
+• Engineered a fraud detection model on 200,000 transactions that reached 96% accuracy and 0.97 AUC
+
+SKILLS
+Python, SQL, Power BI, Tableau, Excel, Pandas, Scikit-learn, Git
+
+EDUCATION
+B.Tech, Data Science — Narasaraopeta Engineering College    2022`;
+
+$("sample-btn").addEventListener("click", () => {
+  const box = $("paste-text");
+  const details = box.closest("details");
+  if (details) details.open = true;
+  box.value = SAMPLE_RESUME;
+  box.scrollIntoView({ block: "center", behavior: "smooth" });
+  box.focus();
+  toast("Sample loaded. Press Score my resume.");
 });
 
 /* ---------------- init ---------------- */

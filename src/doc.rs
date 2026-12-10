@@ -69,6 +69,43 @@ fn clean(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+static DIGIT_GAP: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d)\s+(\d)").unwrap());
+static LEAD_LETTER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([b-hj-z]) ([a-z]{2,})").unwrap());
+static TAIL_LETTER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([A-Za-z]{2,}) ([a-z])\b").unwrap());
+
+/// Repair the space that PDF text extraction inserts inside words and numbers.
+///
+/// `pdf-extract` reads glyph-by-glyph, so a resume can arrive as
+/// `Nov 2 0 2 5` or `Ma y 2026`. Those breaks stop date, phone, metric and role
+/// detection. Only safe merges are made: digits, a leading single letter and a
+/// trailing single letter. Word fragments like `applic ations` are left alone,
+/// because merging every short pair would also join real words such as
+/// "data analysis".
+fn repair_pdf_spacing(line: &str) -> String {
+    let mut text = line.to_string();
+    loop {
+        let next = DIGIT_GAP.replace_all(&text, "$1$2").to_string();
+        if next == text {
+            break;
+        }
+        text = next;
+    }
+    let text = LEAD_LETTER.replace_all(&text, "$1$2").to_string();
+    // "Ma y" -> "May", but never join a real word to the one-letter words
+    // "a" or "i": "for a team" must stay two words.
+    TAIL_LETTER
+        .replace_all(&text, |caps: &regex::Captures| {
+            let word = &caps[1];
+            let letter = &caps[2];
+            if letter == "a" || letter == "i" {
+                format!("{word} {letter}")
+            } else {
+                format!("{word}{letter}")
+            }
+        })
+        .to_string()
+}
+
 pub fn is_bullet_marker(line: &str) -> bool {
     BULLET_MARKER.is_match(line)
 }
@@ -230,6 +267,7 @@ pub fn parse(text: &str, format: &str) -> Document {
 
     for raw in text.lines() {
         let l = clean(raw);
+        let l = if format == "pdf" { repair_pdf_spacing(&l) } else { l };
         if l.is_empty() || PAGE_NO.is_match(&l) {
             continue;
         }
