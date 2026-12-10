@@ -1,0 +1,26 @@
+Jordan Ramirez
+San Francisco, CA · jordan.ramirez@example.com · (415) 555-0198 · linkedin.com/in/jordanramirez
+
+SUMMARY
+Product manager with 6 years building B2B SaaS products for logistics teams.
+
+EXPERIENCE
+
+Senior Product Manager | Freightly | 2021 - Present
+• Led the redesign of the dispatch dashboard, reducing average task completion time by 34% across 1,200 daily users
+• Responsible for managing the Q3 roadmap and coordinating with engineering and design
+• Grew annual recurring revenue $1.4M by shipping a pricing tier that converted 18% of free trials
+• Helped the team with onboarding emails and various customer communications
+• Cut onboarding time from 6 weeks to 4 by rebuilding the activation flow
+
+Product Manager | Cartway | 2018 - 2021
+• Managed a 5-member cross-functional team and coordinated with six business partners to launch an e-commerce platform
+• Worked on various projects with the design team
+• Increased mobile conversion 22% through a rebuilt checkout and A/B tested payment options
+• I was responsible for weekly reporting to the executive team
+
+EDUCATION
+B.S. Industrial Engineering, University of California, Berkeley · 2018
+
+SKILLS
+Product strategy, SQL, A/B testing, Figma, stakeholder management, roadmapping, OKRs, Python

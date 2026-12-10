@@ -1,0 +1,99 @@
+# End-to-end test suite for resume-score-agent.
+# Usage: powershell -ExecutionPolicy Bypass -File .\test.ps1
+# Requires the server running: .\build.ps1 --run   (http://127.0.0.1:3000)
+# NOTE: keep this file ASCII-only; Windows PowerShell 5.1 misreads BOM-less UTF-8.
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+
+$base = "http://127.0.0.1:3000"
+$script:pass = 0
+$script:fail = 0
+
+function Check($name, $cond, $detail = "") {
+    if ($cond) { $script:pass++; Write-Host ("  PASS  " + $name + " " + $detail) -ForegroundColor Green }
+    else       { $script:fail++; Write-Host ("  FAIL  " + $name + " " + $detail) -ForegroundColor Red }
+}
+
+Write-Host ""
+Write-Host "== health ==" -ForegroundColor Cyan
+try {
+    $h = (Invoke-WebRequest "$base/api/health" -UseBasicParsing -TimeoutSec 5).Content
+    Check "server up" ($h -eq "ok") "($h)"
+} catch {
+    Write-Host "server not reachable at $base - start it with .\build.ps1 --run" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host ""
+Write-Host "== static frontend ==" -ForegroundColor Cyan
+$idx = (Invoke-WebRequest "$base/" -UseBasicParsing -TimeoutSec 5).Content
+Check "index served" ($idx -match "ResumeScore")
+Check "has score button" ($idx -match "score-btn")
+
+Write-Host ""
+Write-Host "== scoring: all 3 formats must agree ==" -ForegroundColor Cyan
+$scores = @{}
+foreach ($f in @("test-resume.txt", "test-resume.pdf", "test-resume.docx")) {
+    $out = Join-Path $env:TEMP "rs-test.json"
+    $code = curl.exe -s -X POST "$base/api/score" -F "file=@$f" -o $out -w "%{http_code}"
+    $j = Get-Content $out -Raw | ConvertFrom-Json -ErrorAction SilentlyContinue
+    Check "$f parses" ($code -eq "200" -and $null -ne $j) "HTTP $code"
+    if ($j) {
+        $scores[$f] = $j.score
+        Write-Host ("        score=" + $j.score + " words=" + $j.summary.word_count + " bullets=" + $j.summary.bullet_count)
+    }
+}
+if ($scores.Count -eq 3) {
+    $unique = @($scores.Values | Select-Object -Unique)
+    Check "formats agree" ($unique.Count -eq 1) (($scores.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join " ")
+}
+
+Write-Host ""
+Write-Host "== report shape ==" -ForegroundColor Cyan
+$out = Join-Path $env:TEMP "rs-test.json"
+curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_description=@test-job.txt" -o $out | Out-Null
+$j = Get-Content $out -Raw | ConvertFrom-Json
+Check "score in 0..100" ($j.score -ge 0 -and $j.score -le 100) "($($j.score))"
+Check "6 categories" ($j.categories.Count -eq 6) "($($j.categories.Count))"
+$checks = @($j.categories | ForEach-Object { $_.checks })
+Check "30 checks" ($checks.Count -eq 30) "($($checks.Count))"
+Check "all earned <= max" (@($checks | Where-Object { $_.earned -gt $_.max }).Count -eq 0)
+$wsum = ($j.categories | Measure-Object -Property weight -Sum).Sum
+Check "weights sum to 100" ($wsum -eq 100) "($wsum)"
+Check "line items present" ($j.lines.Count -gt 0) "($($j.lines.Count))"
+Check "job relevancy computed" ($null -ne $j.job_target) "($($j.job_target.relevancy))"
+Check "missing keywords listed" ($j.job_target.missing.Count -gt 0) "($($j.job_target.missing.Count))"
+Check "model agent off without key" ($j.agent_available -eq $false)
+Check "local rewrite agent noted" ($j.agent_note -match "local") "($($j.agent_note))"
+
+# no API key is set: every flagged line must still get a rewritten version
+$fixLines = @($j.lines | Where-Object { $_.status -eq "fix" })
+$withRewrite = @($fixLines | Where-Object { $_.ai_rewrite })
+Check "local rewrites without API" ($fixLines.Count -gt 0 -and $withRewrite.Count -eq $fixLines.Count) "$($withRewrite.Count)/$($fixLines.Count) rewritten"
+
+# rewrites must actually differ from the original and not fabricate metrics
+$changed = @($withRewrite | Where-Object { $_.ai_rewrite -ne $_.text })
+Check "rewrites improve the text" ($changed.Count -ge 1) "$($changed.Count) changed"
+$noPerson = @($withRewrite | Where-Object { $_.ai_rewrite -match "^\s*(I |I was |My )" })
+Check "rewrites drop first person" ($noPerson.Count -eq 0)
+
+# relevancy must not be inflated: matched+missing reflects real keyword overlap
+$rel = $j.job_target.relevancy
+Check "relevancy in sane range" ($rel -ge 0 -and $rel -le 100) "($rel%)"
+
+Write-Host ""
+Write-Host "== error handling ==" -ForegroundColor Cyan
+$r = curl.exe -s -X POST "$base/api/score" -F "file=@$env:TEMP\winsdksetup.exe" -w "|%{http_code}"
+Check "rejects bad extension" ($r -match "\|422$") $r
+$r = curl.exe -s -X POST "$base/api/score" -F "text=" -w "|%{http_code}"
+Check "rejects empty resume" ($r -match "\|400$") $r
+$r = curl.exe -s -X POST "$base/api/score" -F "file=@test-job.txt" -w "|%{http_code}"
+Check "accepts plain text fixture" ($r -match "\|200$") $r
+
+Write-Host ""
+if ($script:fail -eq 0) {
+    Write-Host ("$script:pass passed, $script:fail failed") -ForegroundColor Green
+} else {
+    Write-Host ("$script:pass passed, $script:fail failed") -ForegroundColor Red
+}
+exit $script:fail

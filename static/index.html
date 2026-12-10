@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResumeScore — instant resume score checker</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- ============================ LANDING ============================ -->
+  <header class="hero">
+    <nav class="nav">
+      <div class="logo">Resume<span>Score</span></div>
+      <a class="nav-cta" href="#drop">Score my resume</a>
+    </nav>
+
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <div class="pill">30+ recruiter checks · scored instantly</div>
+        <h1>Get your resume score<br/>out of <em>100</em></h1>
+        <p class="sub">
+          Drop in your resume and get the same checklist screeners use — length, structure,
+          bullet impact, ATS parseability — plus line-by-line fixes and an AI rewrite agent.
+        </p>
+        <div class="hero-stats">
+          <div><strong id="stat-checks">30</strong><span>recruiter checks</span></div>
+          <div><strong>0–100</strong><span>weighted score</span></div>
+          <div><strong id="stat-agent">rules</strong><span>+ AI agent</span></div>
+        </div>
+      </div>
+
+      <!-- ============================ UPLOAD ============================ -->
+      <section class="upload-card" id="drop">
+        <div class="dropzone" id="dropzone" tabindex="0">
+          <input type="file" id="file-input" accept=".pdf,.docx,.txt,.md" hidden />
+          <div class="dz-icon" aria-hidden="true">📄</div>
+          <p class="dz-main">Drag &amp; drop your resume here</p>
+          <p class="dz-sub">PDF, DOCX or TXT · max 5 MB · or <u id="browse">browse files</u></p>
+        </div>
+
+        <details class="paste">
+          <summary>Or paste your resume text</summary>
+          <textarea id="paste-text" rows="6" placeholder="Paste your resume text…"></textarea>
+        </details>
+
+        <label class="jd-label" for="job-desc">
+          Optional: paste a job description <span>→ get a relevancy score + missing keywords</span>
+        </label>
+        <textarea id="job-desc" rows="3" placeholder="Paste a job description to target (optional)…"></textarea>
+
+        <button class="primary" id="score-btn">Score my resume →</button>
+        <p class="form-error" id="form-error" hidden></p>
+        <p class="privacy">🔒 Processed locally on your machine — your resume never leaves this server.</p>
+      </section>
+    </div>
+  </header>
+
+  <!-- ============================ SCANNING ============================ -->
+  <section class="scanning" id="scanning" hidden>
+    <div class="scan-ring"><div class="scan-spin"></div></div>
+    <h2 id="scan-title">Parsing resume…</h2>
+    <ul class="scan-steps" id="scan-steps">
+      <li>Reading document structure</li>
+      <li>Running recruiter checks</li>
+      <li>Analyzing bullet impact</li>
+      <li>Checking ATS parseability</li>
+      <li>AI agent reviewing flagged lines</li>
+    </ul>
+  </section>
+
+  <!-- ============================ RESULTS ============================ -->
+  <main class="results" id="results" hidden>
+    <section class="score-panel">
+      <div class="ring-wrap">
+        <svg viewBox="0 0 200 200" class="ring" aria-label="resume score">
+          <circle class="ring-bg" cx="100" cy="100" r="86" />
+          <circle class="ring-fg" id="ring-fg" cx="100" cy="100" r="86" />
+        </svg>
+        <div class="ring-center">
+          <div class="score-num"><span id="score-value">0</span><small>/100</small></div>
+          <div class="score-grade" id="score-grade">—</div>
+        </div>
+      </div>
+      <div class="score-meta">
+        <h2 id="score-headline">Your resume report</h2>
+        <div class="stat-chips">
+          <span class="chip ok" id="chip-passed">0/0 checks passed</span>
+          <span class="chip" id="chip-lines">0 strong · 0 to fix</span>
+          <span class="chip" id="chip-words">0 words</span>
+          <span class="chip" id="chip-agent" hidden>🤖 AI agent active</span>
+        </div>
+        <p class="score-note" id="score-note"></p>
+        <div class="panel-actions">
+          <button class="ghost" id="print-btn">Export / print report</button>
+          <button class="ghost" id="again-btn">Score another resume</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- score history (localStorage, like Resume Worded's "Your progress") -->
+    <section class="progress-panel" id="progress-panel" hidden>
+      <div class="prog-head">
+        <h4>Your progress</h4>
+        <span class="prog-delta" id="prog-delta"></span>
+      </div>
+      <div class="prog-chart" id="prog-chart"></div>
+      <p class="prog-foot" id="prog-foot"></p>
+    </section>
+
+    <!-- category scores -->
+    <section class="categories" id="categories"></section>
+
+    <!-- job targeting -->
+    <section class="job-target" id="job-target" hidden>
+      <h3>🎯 Job targeting</h3>
+      <div class="jt-head">
+        <div class="jt-score"><span id="jt-relevancy">0</span><small>% relevancy</small></div>
+        <p>Keyword overlap between your resume and the job description.</p>
+      </div>
+      <div class="jt-keywords">
+        <div class="kw-block">
+          <h4>✅ You match (<span id="jt-match-count">0</span>)</h4>
+          <div class="kw-list" id="jt-matched"></div>
+        </div>
+        <div class="kw-block">
+          <h4>❌ Missing (<span id="jt-missing-count">0</span>)</h4>
+          <div class="kw-list missing" id="jt-missing"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- line by line -->
+    <section class="lines">
+      <div class="lines-head">
+        <h3>Line-by-line review</h3>
+        <div class="legend">
+          <span class="dot strong"></span> strong
+          <span class="dot fix"></span> fix
+        </div>
+      </div>
+      <div id="line-list"></div>
+    </section>
+
+    <!-- check detail -->
+    <section class="checks">
+      <h3>All checks</h3>
+      <div id="check-list"></div>
+    </section>
+
+    <footer class="foot">
+      ResumeScore · deterministic scoring — the same resume always gets the same score.
+      For authorized, personal use on your own resume.
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

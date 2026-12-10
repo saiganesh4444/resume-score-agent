@@ -1,0 +1,23 @@
+# Build output (the MSVC/xwin build lands here when CARGO_TARGET_DIR is unset)
+/target/
+*.exe
+*.pdb
+*.ilk
+*.obj
+
+# Cargo
+**/*.rs.bk
+
+# Windows / editor noise
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+
+# Local secrets — never commit API keys
+.env
+.env.*
+!.env.example
+
+# Test scratch output
+*.log
