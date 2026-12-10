@@ -86,6 +86,46 @@ fn repair_does_not_join_real_words() {
 }
 
 #[test]
+fn a_research_paper_is_not_a_resume() {
+    let paper = "Deep Learning for Retail Demand\n\nAbstract\nSales forecasting matters for every store. \
+This paper studies demand patterns across 120 stores over five years and reports a model that \
+beats the baseline by a wide margin on the held out data.\n\nIntroduction\nRetail data is large and \
+noisy, and each store behaves in its own way from week to week.\n\nMethodology\nWe train a model on \
+the history, tune it on a validation split, and report the error on the test split.\n";
+    let reason = doc::resume_verdict(paper);
+    assert!(reason.is_some(), "a paper should not pass the guard");
+    assert!(reason.unwrap().contains("research paper"));
+}
+
+#[test]
+fn an_invoice_is_not_a_resume() {
+    let invoice = "INVOICE\nBill to: Acme Ltd\nPurchase order: 8871\nTotal due: 500.00\n\
+Payment is due in 30 days. Thank you for your business.\n\
+Item 1  Design work  10 hours  300.00\nItem 2  Build work  5 hours  200.00\n";
+    let reason = doc::resume_verdict(invoice);
+    assert!(reason.is_some(), "an invoice should not pass the guard");
+    assert!(reason.unwrap().contains("invoice"));
+}
+
+#[test]
+fn a_short_fragment_is_rejected() {
+    let fragment = "EXPERIENCE\nBuilt dashboards for the sales team.\n";
+    assert!(doc::resume_verdict(fragment).is_some());
+}
+
+#[test]
+fn a_real_resume_passes_the_guard() {
+    let resume = "PRIYA SHARMA\npriya@example.com | +91 98765 43210 | Bengaluru, India\n\n\
+SUMMARY\nData analyst with three years of experience building dashboards, automating reports and \
+turning messy data into decisions for retail teams.\n\nEXPERIENCE\n\
+Data Analyst - Northwind   Jan 2024 - Present\n\
+• Built a Power BI dashboard that tracked sales for 120 stores and cut weekly reporting by 8 hours\n\
+• Automated a Python pipeline that cleaned 500,000 records each night with 99.5% accuracy\n\n\
+SKILLS\nPython, SQL, Power BI, Tableau\n\nEDUCATION\nB.Tech, Data Science - College   2022\n";
+    assert_eq!(doc::resume_verdict(resume), None);
+}
+
+#[test]
 fn txt_upload_keeps_text() {
     let parsed = parse::parse_document("resume.txt", WRAPPED.as_bytes()).expect("txt should parse");
     assert!(parsed.text.contains("Acme Corp"));

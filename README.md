@@ -151,6 +151,13 @@ curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "
 curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "mode=job" -F "job_description=@test-job.txt"
 ```
 
+## Only resumes are scored
+
+Before scoring, the app checks the text. It refuses a file that has no resume
+section headings, and it refuses a research paper, invoice, legal document or
+certificate. The page then shows the reason under the upload box, in place of a
+score. This stops a wrong file from getting a high grade.
+
 ## Accuracy limit
 
 The weights and thresholds follow Resume Worded's **published** method, not its

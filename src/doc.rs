@@ -27,8 +27,11 @@ static EMAIL: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 /// Section headings we recognise. A heading can also be detected without a
 /// keyword: short, no ending punctuation, and followed by content.
 pub const HEADINGS: &[&str] = &[
-    "professional experience", "work experience", "employment history", "experience",
-    "education", "academic background", "technical skills", "core skills", "skills",
+    "professional experience", "work experience", "employment history", "work history",
+    "career history", "professional background", "employment", "experience",
+    "education", "academic background", "technical skills", "core skills", "key skills",
+    "core competencies", "areas of expertise",
+    "skills",
     "projects", "personal projects", "certifications", "certificates", "achievements",
     "awards", "honors", "honours", "publications", "summary", "professional summary",
     "profile", "objective", "about", "about me", "interests", "languages", "volunteer",
@@ -172,6 +175,126 @@ pub fn is_heading(line: &str) -> bool {
         return true;
     }
     false
+}
+
+/// A known resume heading, ignoring punctuation. Differs from `is_heading`:
+/// an ALL CAPS label such as "INVOICE" is not a resume section.
+fn known_heading(line: &str) -> Option<&'static str> {
+    let t = line.trim();
+    if t.is_empty() || t.chars().count() > 45 || is_bullet_marker(t) {
+        return None;
+    }
+    let lower = t.to_lowercase();
+    let key = lower.trim_end_matches(':').trim();
+    if let Some(h) = HEADINGS.iter().find(|h| **h == key) {
+        return Some(h);
+    }
+    HEADINGS
+        .iter()
+        .find(|h| key.starts_with(**h) && key.len() - h.len() <= 18)
+        .copied()
+}
+
+fn section_buckets(text: &str) -> std::collections::BTreeSet<&'static str> {
+    let mut set = std::collections::BTreeSet::new();
+    for line in text.lines().take(120) {
+        let Some(h) = known_heading(line) else { continue };
+        let bucket = if h.contains("experience") || h.contains("employment") {
+            "experience"
+        } else if h.contains("education") || h.contains("academic") {
+            "education"
+        } else if h.contains("skill") {
+            "skills"
+        } else if h.contains("project") {
+            "projects"
+        } else if h.contains("summary")
+            || h.contains("profile")
+            || h.contains("objective")
+            || h == "about"
+        {
+            "summary"
+        } else if h.contains("certific") {
+            "certifications"
+        } else if h.contains("award")
+            || h.contains("honor")
+            || h.contains("honour")
+            || h.contains("achievement")
+        {
+            "awards"
+        } else if h.contains("publication") {
+            "publications"
+        } else if h.contains("volunteer") {
+            "volunteer"
+        } else {
+            "other"
+        };
+        set.insert(bucket);
+    }
+    set
+}
+
+/// A short reason when the text is clearly not a resume. The scorer used to
+/// grade anything with enough text, so an article or an invoice could reach
+/// "Ideal". A resume needs real section headings and contact details.
+pub fn resume_verdict(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let kinds: [(&str, &[&str]); 4] = [
+        (
+            "a research paper",
+            &["abstract", "methodology", "et al.", "doi:", "references\n"],
+        ),
+        (
+            "an invoice or bill",
+            &["invoice", "bill to", "total due", "purchase order"],
+        ),
+        (
+            "a legal document",
+            &["terms and conditions", "hereby agree", "governing law"],
+        ),
+        (
+            "a certificate",
+            &[
+                "certificate of",
+                "this is to certify",
+                "has successfully completed",
+            ],
+        ),
+    ];
+    for (kind, terms) in kinds {
+        let hits = terms.iter().filter(|t| lower.contains(**t)).count();
+        if hits >= 2 {
+            return Some(format!(
+                "This file reads like {kind}, not a resume. Upload your resume."
+            ));
+        }
+    }
+
+    let words = text.split_whitespace().count();
+    if words < 60 {
+        return Some(format!(
+            "This file has only {words} words. Upload the full resume, not a fragment."
+        ));
+    }
+
+    let buckets = section_buckets(text);
+    let digits = text.chars().filter(|c| c.is_ascii_digit()).count();
+    let has_contact = text.contains('@') || digits >= 10;
+
+    if buckets.len() < 2 {
+        return Some(
+            "This does not look like a resume. Add clear headings such as Experience, \
+             Education and Skills."
+                .into(),
+        );
+    }
+    if !has_contact && buckets.len() < 4 {
+        return Some(
+            "This looks like part of a resume. A full resume needs a name, an email or phone, \
+             and complete sections."
+                .into(),
+        );
+    }
+    None
 }
 
 fn starts_lower(s: &str) -> bool {

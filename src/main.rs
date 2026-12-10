@@ -1,6 +1,6 @@
 use axum::{
     extract::{DefaultBodyLimit, Multipart},
-    http::StatusCode,
+    http::{header::CONTENT_LENGTH, HeaderMap, StatusCode},
     routing::{get, post},
     Json, Router,
 };
@@ -55,7 +55,23 @@ fn bad_request(msg: impl Into<String>) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, msg.into())
 }
 
-async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResponse>, (StatusCode, String)> {
+const TOO_LARGE: &str = "file exceeds 5 MB — upload a smaller file";
+
+async fn score_handler(
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Result<Json<score::ScoreResponse>, (StatusCode, String)> {
+    // Refuse an oversized upload before reading it: the body limit error alone
+    // reads as a generic "multipart" failure.
+    if let Some(len) = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if len > MAX_UPLOAD_BYTES + 1024 * 1024 {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into()));
+        }
+    }
     let mut text = String::new();
     let mut meta = score::DocMeta::default();
     let mut job_description = String::new();
@@ -64,18 +80,32 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
     while let Some(field) = multipart
         .next_field()
         .await
-        .map_err(|e| bad_request(format!("invalid multipart form: {e}")))?
+        .map_err(|e| {
+            // A body over the limit used to surface as "multipart error".
+            if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "file exceeds 5 MB — upload a smaller file".to_string(),
+                )
+            } else {
+                bad_request(format!("invalid upload: {e}"))
+            }
+        })?
     {
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
             "file" => {
                 let file_name = field.file_name().map(|s| s.to_string()).unwrap_or_default();
-                let data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| bad_request(format!("could not read file: {e}")))?;
+                let data = field.bytes().await.map_err(|e| {
+                    let msg = e.to_string();
+                    if e.status() == StatusCode::PAYLOAD_TOO_LARGE || msg.contains("length limit") {
+                        (StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.to_string())
+                    } else {
+                        bad_request(format!("could not read file: {msg}"))
+                    }
+                })?;
                 if data.len() > MAX_UPLOAD_BYTES {
-                    return Err((StatusCode::PAYLOAD_TOO_LARGE, "file exceeds 5 MB".into()));
+                    return Err((StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into()));
                 }
                 let parsed = parse::parse_document(&file_name, &data)
                     .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
@@ -109,6 +139,12 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
         return Err(bad_request(
             "no resume content found — upload a PDF/DOCX or paste at least a few lines of text",
         ));
+    }
+
+    // Do not score a file that is not a resume. An article or an invoice used to
+    // get a full score, because every check simply passed on what it found.
+    if let Some(reason) = doc::resume_verdict(&text) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, reason));
     }
 
     // Scoring mode:

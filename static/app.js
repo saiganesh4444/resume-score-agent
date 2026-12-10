@@ -95,6 +95,9 @@ modeButtons.forEach((b) => b.addEventListener("click", () => setMode(b.dataset.m
 function showError(msg) {
   formError.hidden = !msg;
   formError.textContent = msg;
+  // The section change starts a smooth scroll to the top. Wait for it, then
+  // show the reason; a scroll started now would be cancelled by it.
+  if (msg) setTimeout(() => formError.scrollIntoView({ block: "center", behavior: "smooth" }), 400);
 }
 
 /* ---------------- toast ---------------- */
@@ -149,6 +152,8 @@ async function submit() {
   } catch (err) {
     hideScan();
     showSection("drop");
+    // Keep the reason on the form: a 3-second toast is easy to miss.
+    showError(err.message || "Something went wrong.");
     toast(err.message || "Something went wrong.", "bad");
   } finally {
     scoreBtn.disabled = false;
