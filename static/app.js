@@ -1,15 +1,45 @@
-/* ResumeScore frontend: upload → scan → report */
+/* ============================================================
+   ResumeScore frontend — professional, interactive, navigable
+   ============================================================ */
 
 const $ = (id) => document.getElementById(id);
 
+/* ---------------- state ---------------- */
+let selectedFile = null;
+let scoringMode = "regular";
+let currentData = null;
+
+/* ---------------- navigation ---------------- */
+const NAV_LINKS = ["#home", "#checks", "#progress", "#privacy"];
+const SECTIONS = ["drop", "scanning", "results", "checks", "privacy"];
+
+function setActiveNav(hash) {
+  document.querySelectorAll(".nav-link").forEach((a) => {
+    a.classList.toggle("active", a.getAttribute("href") === hash);
+  });
+  // mobile menu close
+  const links = $("nav-links");
+  if (links) links.classList.remove("open");
+}
+
+function showSection(id) {
+  SECTIONS.forEach((s) => {
+    const el = $(s);
+    if (el) el.hidden = s !== id;
+  });
+  if (id === "results") {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } else if (id === "drop") {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+}
+
+/* ---------------- drag & drop ---------------- */
 const dropzone = $("dropzone");
 const fileInput = $("file-input");
 const scoreBtn = $("score-btn");
 const formError = $("form-error");
 
-let selectedFile = null;
-
-/* ---------------- drag & drop ---------------- */
 ["dragenter", "dragover"].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => {
     e.preventDefault();
@@ -28,35 +58,25 @@ dropzone.addEventListener("drop", (e) => {
 });
 dropzone.addEventListener("click", () => fileInput.click());
 dropzone.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") fileInput.click();
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
 });
-$("browse").addEventListener("click", (e) => {
-  e.stopPropagation();
-  fileInput.click();
-});
+$("browse").addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
 fileInput.addEventListener("change", () => {
   if (fileInput.files[0]) setFile(fileInput.files[0]);
 });
 
 function setFile(file) {
   const ok = /\.(pdf|docx|txt|md)$/i.test(file.name);
-  if (!ok) return showError(`Unsupported file '${file.name}' — use PDF, DOCX or TXT.`);
-  if (file.size > 5 * 1024 * 1024) return showError("File is larger than 5 MB.");
+  if (!ok) return toast(`Unsupported file '${file.name}' — use PDF, DOCX or TXT.`, "bad");
+  if (file.size > 5 * 1024 * 1024) return toast("File is larger than 5 MB.", "bad");
   selectedFile = file;
   showError("");
-  dropzone.querySelector(".dz-main").textContent = file.name;
-  dropzone.querySelector(".dz-sub").textContent = `${(file.size / 1024).toFixed(0)} KB · click to change`;
-}
-
-function showError(msg) {
-  formError.hidden = !msg;
-  formError.textContent = msg;
+  $("dz-main").textContent = file.name;
+  $("dz-sub").textContent = `${(file.size / 1024).toFixed(0)} KB · click to change`;
 }
 
 /* ---------------- scoring mode ---------------- */
-let scoringMode = "regular";
 const modeButtons = [...document.querySelectorAll(".mode-opt")];
-
 function setMode(mode) {
   scoringMode = mode;
   modeButtons.forEach((b) => {
@@ -69,6 +89,21 @@ function setMode(mode) {
 }
 modeButtons.forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 
+function showError(msg) {
+  formError.hidden = !msg;
+  formError.textContent = msg;
+}
+
+/* ---------------- toast ---------------- */
+function toast(msg, kind = "ok") {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "toast show";
+  if (kind === "bad") t.style.background = "#ef4444";
+  else t.style.background = "";
+  setTimeout(() => { t.classList.remove("show"); }, 3000);
+}
+
 /* ---------------- submit ---------------- */
 scoreBtn.addEventListener("click", submit);
 document.addEventListener("keydown", (e) => {
@@ -78,13 +113,11 @@ document.addEventListener("keydown", (e) => {
 async function submit() {
   const text = $("paste-text").value.trim();
   if (!selectedFile && text.length < 40) {
-    return showError("Drop a file or paste your resume text first.");
+    return toast("Drop a file or paste your resume text first.", "bad");
   }
   const jd = $("job-desc").value.trim();
   if (scoringMode === "job" && jd.length < 60) {
-    return showError(
-      "Paste the job description (at least a sentence) — or switch to resume-only scoring."
-    );
+    return toast("Paste the job description (at least a sentence) — or switch to resume-only scoring.", "bad");
   }
   showError("");
   scoreBtn.disabled = true;
@@ -95,7 +128,7 @@ async function submit() {
   form.append("mode", scoringMode);
   if (scoringMode === "job" && jd) form.append("job_description", jd);
 
-  show("scanning");
+  showSection("scanning");
   animateScan();
 
   try {
@@ -106,11 +139,14 @@ async function submit() {
     }
     const data = await res.json();
     finishScan();
+    currentData = data;
     render(data);
+    showSection("results");
+    setActiveNav("#home");
   } catch (err) {
-    hide("scanning");
-    show("drop");
-    showError(err.message || "Something went wrong.");
+    hideScan();
+    showSection("drop");
+    toast(err.message || "Something went wrong.", "bad");
   } finally {
     scoreBtn.disabled = false;
   }
@@ -135,161 +171,20 @@ function animateScan() {
     i = Math.min(i + 1, steps.length - 1);
     steps[i].classList.add("done");
     $("scan-title").textContent = titles[i];
-  }, 900);
+  }, 700);
 }
 function finishScan() {
   clearInterval(scanTimer);
   [...$("scan-steps").children].forEach((li) => li.classList.add("done"));
 }
-function show(id) {
-  ["drop", "scanning", "results"].forEach((s) => ($(s).hidden = s !== id));
-  if (id === "results") window.scrollTo({ top: 0, behavior: "smooth" });
-}
-function hide(id) {
-  $(id).hidden = true;
+function hideScan() {
+  clearInterval(scanTimer);
+  $("scanning").hidden = true;
 }
 
 /* ---------------- render ---------------- */
-function render(data) {
-  show("results");
-
-  // score ring + counters
-  $("score-value").textContent = data.score;
-  $("score-grade").textContent = data.grade;
-  $("score-headline").textContent =
-    data.score >= 90
-      ? "Your resume is interview-ready 🎉"
-      : data.score >= 75
-      ? "Strong resume — a few targeted fixes"
-      : "Here's exactly what to fix";
-  $("score-note").textContent =
-    `Fix every flagged line and re-upload — resumes scoring 90+ get far more interviews. ` +
-    `${data.summary.checks_passed} of ${data.summary.checks_total} checks passed.`;
-
-  const circumference = 2 * Math.PI * 86;
-  const ring = $("ring-fg");
-  ring.style.strokeDasharray = circumference;
-  ring.style.strokeDashoffset = circumference;
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      ring.style.strokeDashoffset = circumference * (1 - data.score / 100);
-      ring.style.stroke =
-        data.score >= 75 ? "#10b981" : data.score >= 50 ? "#f59e0b" : "#ef4444";
-    })
-  );
-  animateNumber($("score-value"), data.score);
-
-  $("chip-passed").textContent = `${data.summary.checks_passed}/${data.summary.checks_total} checks passed`;
-  $("chip-mode").textContent =
-    data.summary.mode === "job" ? "🎯 Job-matched score" : "📄 Resume-only score";
-  $("chip-lines").textContent = `${data.summary.strong_lines} strong · ${data.summary.fix_lines} to fix`;
-  $("chip-words").textContent = `${data.summary.word_count} words · ${data.summary.bullet_count} bullets`;
-  $("chip-agent").hidden = !data.agent_available && !data.agent_note;
-  if (data.agent_available) {
-    $("chip-agent").textContent = "🤖 AI model agent active";
-  } else if (data.agent_note) {
-    $("chip-agent").textContent = "🤖 local rewrite agent";
-  }
-  if (data.agent_note) $("score-note").textContent += ` (${data.agent_note})`;
-
-  renderProgress(data.score);
-
-  // categories
-  $("categories").innerHTML = data.categories
-    .map(
-      (c) => `
-    <div class="cat-card">
-      <div class="cat-top"><h4>${esc(c.label)}</h4><span class="cat-score">${c.score}</span></div>
-      <div class="bar"><i data-w="${c.score}"></i></div>
-      <ul class="cat-checks">
-        ${c.checks
-          .map(
-            (k) => `
-          <li class="${k.passed ? "pass" : "fail"}">
-            <span class="tick">${k.passed ? "✓" : "!"}</span>
-            <span>${esc(k.label)}<span class="detail">${esc(k.detail)}</span></span>
-            <span class="pts">${fmtPts(k)}/${k.max}</span>
-          </li>`
-          )
-          .join("")}
-      </ul>
-    </div>`
-    )
-    .join("");
-  requestAnimationFrame(() =>
-    document.querySelectorAll(".bar > i").forEach((el) => (el.style.width = el.dataset.w + "%"))
-  );
-
-  // job targeting
-  const jt = $("job-target");
-  if (data.job_target && data.job_target.applied) {
-    jt.hidden = false;
-    $("jt-relevancy").textContent = data.job_target.relevancy;
-    $("jt-matched").innerHTML = data.job_target.matched.map((k) => `<span class="kw">${esc(k)}</span>`).join("") || "<span class='kw'>—</span>";
-    $("jt-missing").innerHTML = data.job_target.missing.map((k) => `<span class="kw">${esc(k)}</span>`).join("") || "<span class='kw'>none 🎯</span>";
-    $("jt-match-count").textContent = data.job_target.matched.length;
-    $("jt-missing-count").textContent = data.job_target.missing.length;
-  } else {
-    jt.hidden = true;
-  }
-
-  // line by line
-  $("line-list").innerHTML = data.lines
-    .map((l) => {
-      const body = l.ai_rewrite
-        ? `<div class="line-suggest"><span class="ai-tag">AI REWRITE</span>${esc(l.ai_rewrite)}</div>
-           <div class="line-suggest" style="background:#fff7ed;border:#ffe0b2;color:#9a3412">💡 ${esc(l.suggestion)}</div>`
-        : l.status === "fix"
-        ? `<div class="line-suggest">💡 ${esc(l.suggestion)}</div>`
-        : "";
-      return `
-      <div class="line-item ${l.status}">
-        <div class="line-text">${l.status === "strong" ? "✓" : "⚑"} ${esc(l.text)}</div>
-        <div class="line-reason">${esc(l.reason)}</div>
-        ${body}
-      </div>`;
-    })
-    .join("");
-
-  // all checks — sorted by points at stake (biggest gaps first), like RW's fix list
-  $("check-list").innerHTML = data.categories
-    .map(
-      (c) => `
-    <div class="check-group">
-      <h4>${esc(c.label)} — ${c.score}/100</h4>
-      ${[...c.checks]
-        .sort((a, b) => b.max - b.earned - (a.max - a.earned))
-        .map(
-          (k) => `
-        <div class="check-row ${k.passed ? "pass" : "fail"}">
-          <span class="status">${k.passed ? "✓" : "!"}</span>
-          <span class="label">${esc(k.label)}</span>
-          <span class="detail">${esc(k.detail)}</span>
-          <span class="pts">${fmtPts(k)}/${k.max}</span>
-        </div>`
-        )
-        .join("")}
-    </div>`
-    )
-    .join("");
-}
-
-function animateNumber(el, target) {
-  const start = performance.now();
-  const dur = 1200;
-  function tick(now) {
-    const p = Math.min((now - start) / dur, 1);
-    el.textContent = Math.round(target * (1 - Math.pow(1 - p, 3)));
-    if (p < 1) requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-}
-
 function esc(s) {
-  return String(s).replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
 // Resume Worded-style partial credit: "7/10" instead of bare pass/fail.
@@ -298,73 +193,296 @@ function fmtPts(k) {
   return String(v);
 }
 
-/* ---------------- score history ----------------
-   Stored locally (localStorage), never sent anywhere. Mirrors Resume Worded's
-   "Your progress" chart: every score you get is a point, newest last. */
-const HISTORY_KEY = "resumescore.history";
+function gradeColor(grade) {
+  const g = (grade || "").toLowerCase();
+  if (g.includes("ideal") || g.includes("good")) return "var(--ok)";
+  if (g.includes("solid")) return "var(--accent)";
+  if (g.includes("start")) return "var(--fix)";
+  return "var(--bad)";
+}
 
+function render(data) {
+  // score ring + counters
+  $("score-value").textContent = data.score;
+  $("score-grade").textContent = data.grade;
+  $("score-grade").style.color = gradeColor(data.grade);
+  $("score-headline").textContent =
+    data.score >= 90 ? "Your resume is interview-ready 🎉"
+    : data.score >= 75 ? "Strong resume — a few targeted fixes"
+    : "Here's exactly what to fix";
+  $("score-note").textContent =
+    `${data.summary.checks_passed} of ${data.summary.checks_total} checks passed.` +
+    (data.agent_note ? ` — ${data.agent_note}` : "");
+
+  const circumference = 2 * Math.PI * 86;
+  const ring = $("ring-fg");
+  ring.style.strokeDasharray = circumference;
+  ring.style.strokeDashoffset = circumference;
+  ring.style.stroke = data.score >= 75 ? "var(--ok)" : data.score >= 50 ? "var(--fix)" : "var(--bad)";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    ring.style.strokeDashoffset = circumference * (1 - data.score / 100);
+  }));
+  animateNumber($("score-value"), 0, data.score, 1200);
+
+  $("chip-passed").textContent = `${data.summary.checks_passed}/${data.summary.checks_total} checks passed`;
+  $("chip-mode").textContent = data.summary.mode === "job" ? "🎯 Job-matched score" : "📄 Resume-only score";
+  $("chip-lines").textContent = `${data.summary.strong_lines} strong · ${data.summary.fix_lines} to fix`;
+  $("chip-words").textContent = `${data.summary.word_count} words · ${data.summary.bullet_count} bullets`;
+  const chipAgent = $("chip-agent");
+  chipAgent.hidden = !data.agent_available && !data.agent_note;
+  if (data.agent_available) chipAgent.textContent = "🤖 AI model agent active";
+  else if (data.agent_note) chipAgent.textContent = "🤖 local rewrite agent";
+
+  renderProgress(data.score);
+
+  // categories
+  renderCategories(data.categories);
+
+  // job targeting
+  const jt = $("job-target");
+  if (data.job_target && data.job_target.applied) {
+    jt.hidden = false;
+    $("jt-relevancy").textContent = data.job_target.relevancy;
+    $("jt-matched").innerHTML = (data.job_target.matched || []).map((k) => `<span class="kw">${esc(k)}</span>`).join("") || "<span class='kw'>—</span>";
+    $("jt-missing").innerHTML = (data.job_target.missing || []).map((k) => `<span class="kw">${esc(k)}</span>`).join("") || "<span class='kw'>none 🎯</span>";
+    $("jt-match-count").textContent = (data.job_target.matched || []).length;
+    $("jt-missing-count").textContent = (data.job_target.missing || []).length;
+  } else {
+    jt.hidden = true;
+  }
+
+  // line by line
+  renderLines(data.lines);
+
+  // all checks
+  renderChecks(data.categories);
+}
+
+function renderCategories(categories) {
+  const wrap = $("categories");
+  wrap.innerHTML = categories.map((c) => {
+    const checksHtml = c.checks.map((k) => `
+      <li class="${k.passed ? "pass" : "fail"}">
+        <span class="tick">${k.passed ? "✓" : "!"}</span>
+        <span>${esc(k.label)}<span class="detail">${esc(k.detail)}</span></span>
+        <span class="pts">${fmtPts(k)}/${k.max}</span>
+      </li>`).join("");
+    return `
+    <div class="cat-card">
+      <div class="cat-top"><h4>${esc(c.label)}</h4><span class="cat-score">${c.score}</span></div>
+      <div class="bar"><i data-w="${c.score}"></i></div>
+      <ul class="cat-checks">${checksHtml}</ul>
+    </div>`;
+  }).join("");
+  requestAnimationFrame(() => {
+    document.querySelectorAll(".bar > i").forEach((el) => (el.style.width = el.dataset.w + "%"));
+  });
+}
+
+function renderLines(lines) {
+  const wrap = $("line-list");
+  wrap.innerHTML = lines.map((l, idx) => {
+    const body = l.ai_rewrite
+      ? `<div class="line-suggest" id="suggest-${idx}">
+           <span class="ai-tag">AI rewrite</span>${esc(l.ai_rewrite)}
+           <div class="line-actions">
+             <button class="btn-copy" data-target="suggest-${idx}" title="Copy">Copy</button>
+             <button class="btn-apply" data-line="${idx}" title="Apply to line">Apply</button>
+           </div>
+         </div>`
+      : l.status === "fix"
+      ? `<div class="line-suggest">💡 ${esc(l.suggestion)}</div>`
+      : "";
+    return `
+    <div class="line-item ${l.status}" id="line-${idx}" data-idx="${idx}">
+      <div class="line-text">${l.status === "strong" ? "✓" : "⚑"} ${esc(l.text)}</div>
+      <div class="line-reason">${esc(l.reason)}</div>
+      ${body}
+    </div>`;
+  }).join("");
+
+  // copy / apply handlers
+  wrap.querySelectorAll(".btn-copy").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const target = document.getElementById(btn.dataset.target);
+      const text = target.innerText.replace(/^(AI rewrite|💡)/, "").trim();
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied ✓";
+        setTimeout(() => btn.textContent = orig, 1400);
+      });
+    });
+  });
+  wrap.querySelectorAll(".btn-apply").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const idx = Number(btn.dataset.line);
+      const line = lines[idx];
+      if (!line || !line.ai_rewrite) return;
+      const el = document.getElementById(`line-${idx}`);
+      const textDiv = el.querySelector(".line-text");
+      const orig = textDiv.textContent;
+      textDiv.innerHTML = `✓ ${esc(line.ai_rewrite)} <small style="color:var(--muted);font-size:11px">applied</small>`;
+      el.classList.remove("fix");
+      el.classList.add("strong");
+      el.querySelector(".line-reason").textContent = "Rewrite applied — re-score to see the impact.";
+      btn.disabled = true;
+      btn.textContent = "Applied ✓";
+      toast("Rewrite applied to this line.");
+    });
+  });
+}
+
+function renderChecks(categories) {
+  const wrap = $("check-list");
+  wrap.innerHTML = categories.map((c) => {
+    const rows = [...c.checks]
+      .sort((a, b) => (b.max - b.earned) - (a.max - a.earned))
+      .map((k) => {
+        const passed = k.passed;
+        const detailHtml = esc(k.detail);
+        // build a helpful "what to do" hint from the detail
+        return `
+        <div class="check-row ${passed ? "pass" : "fail"}" data-id="${k.id}" data-label="${esc(k.label)}" data-detail="${detailHtml}" data-pts="${fmtPts(k)}/${k.max}">
+          <span class="status">${passed ? "✓" : "!"}</span>
+          <span class="label">${esc(k.label)}</span>
+          <span class="detail">${detailHtml}</span>
+          <span class="pts">${fmtPts(k)}/${k.max}</span>
+        </div>`;
+      }).join("");
+    return `
+    <div class="check-group">
+      <h4>${esc(c.label)} — ${c.score}/100 <span class="count">${c.checks.filter((k) => k.passed).length}/${c.checks.length} passed</span></h4>
+      ${rows}
+      <div class="check-detail" id="detail-${c.label.replace(/\s+/g, '-')}"></div>
+    </div>`;
+  }).join("");
+
+  // click to expand detail
+  wrap.querySelectorAll(".check-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      const label = row.dataset.label;
+      const detail = row.dataset.detail;
+      const pts = row.dataset.pts;
+      openModal(label, detail, pts);
+    });
+  });
+}
+
+function openModal(title, body, pts) {
+  const modal = $("modal");
+  const bodyEl = $("modal-body");
+  bodyEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:14px">
+      <div>
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)">Check detail</div>
+        <div style="font-size:17px;font-weight:700;color:var(--ink)">${esc(title)}</div>
+        <div style="font-size:13px;color:var(--accent);font-weight:700;margin-top:4px">${pts}</div>
+      </div>
+      <button class="modal-close" id="modal-close2" aria-label="Close">✕</button>
+    </div>
+    <div style="font-size:14px;color:#4b5563;line-height:1.7">${body}</div>
+    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)">
+      Click any other check row to view its detail, or press Esc to close.
+    </div>
+  `;
+  modal.hidden = false;
+  modal.classList.add("show");
+  document.addEventListener("keydown", closeOnEsc);
+  $("modal-close2").addEventListener("click", closeModal, { once: true });
+}
+
+function closeModal() {
+  const modal = $("modal");
+  modal.classList.remove("show");
+  setTimeout(() => modal.hidden = true, 300);
+  document.removeEventListener("keydown", closeOnEsc);
+}
+function closeOnEsc(e) { if (e.key === "Escape") closeModal(); }
+$("modal-close").addEventListener("click", closeModal);
+$("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(); });
+
+/* filters for checks */
+function initFilters() {
+  const filters = [...document.querySelectorAll(".filter")];
+  filters.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      filters.forEach((b) => b.classList.toggle("active", b === btn));
+      const mode = btn.dataset.filter;
+      const rows = document.querySelectorAll(".check-row");
+      rows.forEach((row) => {
+        const isPass = row.classList.contains("pass");
+        const show = mode === "all" || (mode === "pass" && isPass) || (mode === "fail" && !isPass);
+        row.style.display = show ? "" : "none";
+      });
+    });
+  });
+}
+
+/* line filters */
+function initLineFilters() {
+  const filters = [...document.querySelectorAll("#lines-section .filter")];
+  filters.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      filters.forEach((b) => b.classList.toggle("active", b === btn));
+      const mode = btn.dataset.filter;
+      const items = document.querySelectorAll(".line-item");
+      items.forEach((item) => {
+        const show = mode === "all" || item.classList.contains(mode);
+        item.style.display = show ? "" : "none";
+      });
+    });
+  });
+}
+
+/* ---------------- score history (localStorage) ---------------- */
+const HISTORY_KEY = "resumescore.history";
 function loadHistory() {
   try {
     const v = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
     return Array.isArray(v) ? v.filter((n) => typeof n === "number" && n >= 0 && n <= 100) : [];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
 }
-
 function renderProgress(score) {
   const panel = $("progress-panel");
   const hist = loadHistory();
   const lastBefore = hist.length ? hist[hist.length - 1] : null;
-
-  // record this run (dedupe: one entry per score change keeps the chart honest)
   if (lastBefore !== score) {
     hist.push(score);
     while (hist.length > 30) hist.shift();
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(hist));
-    } catch {
-      /* private mode / quota — chart is a nicety, never break scoring */
-    }
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch {}
   }
-
-  if (hist.length < 2) {
-    panel.hidden = true;
-    return;
-  }
+  if (hist.length < 2) { panel.hidden = true; return; }
   panel.hidden = false;
-
-  // delta vs previous score
   const delta = hist[hist.length - 1] - hist[hist.length - 2];
   const dEl = $("prog-delta");
-  if (delta > 0) {
-    dEl.textContent = `▲ +${delta} pts`;
-    dEl.className = "prog-delta up";
-  } else if (delta < 0) {
-    dEl.textContent = `▼ ${delta} pts`;
-    dEl.className = "prog-delta down";
-  } else {
-    dEl.textContent = "— no change";
-    dEl.className = "prog-delta flat";
-  }
-
-  // sparkline: bars scaled to 0-100, colored by band
+  if (delta > 0) { dEl.textContent = `▲ +${delta} pts`; dEl.className = "prog-delta up"; }
+  else if (delta < 0) { dEl.textContent = `▼ ${delta} pts`; dEl.className = "prog-delta down"; }
+  else { dEl.textContent = "— no change"; dEl.className = "prog-delta flat"; }
   const max = Math.max(...hist);
-  $("prog-chart").innerHTML = hist
-    .map((v, i) => {
-      const h = Math.max(4, Math.round((v / 100) * 64));
-      const band = v >= 90 ? "b90" : v >= 75 ? "b75" : v >= 60 ? "b60" : v >= 40 ? "b40" : "b20";
-      const tip = `score ${v}${i === hist.length - 1 ? " (latest)" : ""}`;
-      return `<i class="pbar ${band}" style="height:${h}px" title="${tip}"></i>`;
-    })
-    .join("");
-
+  $("prog-chart").innerHTML = hist.map((v, i) => {
+    const h = Math.max(4, Math.round((v / 100) * 64));
+    const band = v >= 90 ? "b90" : v >= 75 ? "b75" : v >= 60 ? "b60" : v >= 40 ? "b40" : "b20";
+    const tip = `score ${v}${i === hist.length - 1 ? " (latest)" : ""}`;
+    return `<i class="pbar ${band}" style="height:${h}px" title="${tip}"></i>`;
+  }).join("");
   const best = Math.max(...hist);
   const first = hist[0];
   const trend = score - first;
-  $("prog-foot").textContent =
-    `best ${best} · ${hist.length} run${hist.length > 1 ? "s" : ""}` +
-    (trend !== 0 ? ` · ${trend > 0 ? "+" : ""}${trend} since your first score` : "");
+  $("prog-foot").textContent = `best ${best} · ${hist.length} run${hist.length > 1 ? "s" : ""}` + (trend !== 0 ? ` · ${trend > 0 ? "+" : ""}${trend} since your first score` : "");
+}
+
+/* ---------------- animate number ---------------- */
+function animateNumber(el, start, target, dur) {
+  const begin = performance.now();
+  function tick(now) {
+    const p = Math.min((now - begin) / dur, 1);
+    const ease = 1 - Math.pow(1 - p, 3);
+    el.textContent = Math.round(start + (target - start) * ease);
+    if (p < 1) requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
 }
 
 /* ---------------- actions ---------------- */
@@ -375,11 +493,108 @@ $("again-btn").addEventListener("click", () => {
   $("paste-text").value = "";
   $("job-desc").value = "";
   setMode("regular");
-  dropzone.querySelector(".dz-main").textContent = "Drag & drop your resume here";
-  dropzone.querySelector(".dz-sub").innerHTML = 'PDF, DOCX or TXT · max 5 MB · or <u id="browse">browse files</u>';
-  $("browse").addEventListener("click", (e) => {
-    e.stopPropagation();
-    fileInput.click();
-  });
-  show("drop");
+  $("dz-main").textContent = "Drag & drop your resume here";
+  $("dz-sub").innerHTML = 'or <u id="browse">browse files</u>';
+  $("browse").addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+  currentData = null;
+  showSection("drop");
+  setActiveNav("#home");
+  toast("Ready for a new resume.");
 });
+
+/* ---------------- nav clicks (hash + section) ---------------- */
+document.querySelectorAll(".nav-link, .nav-ghost").forEach((a) => {
+  a.addEventListener("click", (e) => {
+    const href = a.getAttribute("href");
+    if (href === "#drop") {
+      e.preventDefault();
+      showSection("drop");
+      setActiveNav("#home");
+      return;
+    }
+    setActiveNav(href);
+    if (href === "#checks") {
+      e.preventDefault();
+      // if we have results data, show checks section; else show reference
+      if (currentData) {
+        showSection("results");
+        // scroll to checks section within results
+        setTimeout(() => $("checks-section").scrollIntoView({ behavior: "smooth" }), 50);
+      } else {
+        showSection("checks");
+        renderReferenceGrid();
+      }
+      return;
+    }
+    if (href === "#progress") {
+      e.preventDefault();
+      if (currentData) {
+        showSection("results");
+        setTimeout(() => $("progress-panel").scrollIntoView({ behavior: "smooth" }), 50);
+      } else {
+        showSection("drop");
+      }
+      return;
+    }
+    if (href === "#privacy") {
+      e.preventDefault();
+      showSection("privacy");
+      return;
+    }
+    if (href === "#home") {
+      e.preventDefault();
+      if (currentData) showSection("results");
+      else showSection("drop");
+      setActiveNav("#home");
+      return;
+    }
+  });
+});
+
+function renderReferenceGrid() {
+  // static reference of the 44 check families when no data yet
+  const grid = $("check-grid");
+  if (!grid) return;
+  const families = [
+    { cat: "Impact", items: ["Quantified results", "Recent-role metrics", "Strong action verb first", "Weak duty phrases", "Action + how + result", "Verb repetition", "Repeated wording"] },
+    { cat: "Job match", items: ["Must-have skills", "Exact posting wording", "Title match", "Degree / years", "Synonym map", "Skills in experience", "Required vs preferred"] },
+    { cat: "ATS readability", items: ["Contact info", "Standard headings", "Single-column layout", "Hidden text / stuffing", "File format", "Section order", "Date formats", "Personal details", "Icons & symbols", "Header/footer contact"] },
+    { cat: "Brevity & style", items: ["Length & page estimate", "Bullet length", "Bullets per role", "Total bullets", "Summary", "Pronouns", "Buzzwords / clichés", "Filler", "Spelling", "US/UK consistency", "Tense", "Passive voice", "Punctuation"] },
+    { cat: "Competency", items: ["Leadership", "Teamwork", "Analytical", "Communication", "Initiative", "Progression", "Employment gaps"] },
+  ];
+  grid.innerHTML = families.map((f) => `
+    <div class="check-card-ref">
+      <div class="cat-tag">${f.cat}</div>
+      <div class="title">${f.items[0]}</div>
+      <div class="why">${f.items.slice(1).join(" · ")}</div>
+    </div>`).join("");
+}
+
+/* ---------------- keyboard shortcuts ---------------- */
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "/" || e.key === "k") && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    $("paste-text").focus();
+  }
+  if (e.key === "Escape") {
+    closeModal();
+    showSection("drop");
+    setActiveNav("#home");
+  }
+});
+
+/* ---------------- init ---------------- */
+initFilters();
+initLineFilters();
+renderReferenceGrid();
+
+// highlight nav on scroll
+const observer = new IntersectionObserver((entries) => {
+  entries.forEach((entry) => {
+    if (entry.isIntersecting) {
+      const id = entry.target.getAttribute("id");
+      if (id === "drop") setActiveNav("#home");
+    }
+  });
+}, { threshold: 0.3 });
+$("drop") && observer.observe($("drop"));
