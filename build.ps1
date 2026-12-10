@@ -9,6 +9,12 @@ if ($args -contains '--run') {
     $args = @($args | Where-Object { $_ -ne '--run' })
 }
 
+$test = $false
+if ($args -contains '--test') {
+    $test = $true
+    $args = @($args | Where-Object { $_ -ne '--test' })
+}
+
 $vc = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 if (!(Test-Path $vc)) { throw "vcvars64.bat not found at $vc" }
 
@@ -40,6 +46,10 @@ Write-Host "INCLUDE = $($env:INCLUDE.Split(';')[0..4] -join ';')"
 # 3. Build. Keep the target dir off OneDrive (sync locks break some build scripts).
 if (!$env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = "C:\Users\saiga\.build-cache\resume-score-agent\target" }
 $cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe"
+if ($test) {
+    & $cargo test @args
+    exit $LASTEXITCODE
+}
 & $cargo build --release @args
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

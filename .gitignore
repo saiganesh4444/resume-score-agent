@@ -21,3 +21,6 @@ Desktop.ini
 
 # Test scratch output
 *.log
+
+# AI judge cache
+.cache/

@@ -31,6 +31,11 @@ pub struct Check {
     pub detail: String,
     pub earned: f64,
     pub max: u32,
+    /// This check's score on the 0–10 scale, with partial credit.
+    pub score: f64,
+    /// Importance of the check. The overall score is the weighted mean of the
+    /// checks, so this is the only thing that decides how much a check counts.
+    pub weight: u32,
     pub passed: bool,
 }
 
@@ -38,8 +43,11 @@ pub struct Check {
 pub struct Category {
     pub key: &'static str,
     pub label: &'static str,
+    /// Display weight of the group. The score itself is a weighted mean of the
+    /// individual checks, not of these group weights.
     pub weight: u32,
-    pub score: u32,
+    /// Group score on the same 0–10 scale as each check.
+    pub score: f64,
     pub checks: Vec<Check>,
 }
 
@@ -86,6 +94,11 @@ pub struct ScoreResponse {
     pub categories: Vec<Category>,
     pub lines: Vec<LineItem>,
     pub job_target: Option<JobTarget>,
+    /// Parse warnings, for example "upload a DOCX for a more accurate score".
+    pub warnings: Vec<String>,
+    /// Mean AI impact score (0–10) when the AI judge ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_impact: Option<f64>,
     pub agent_available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_note: Option<String>,
@@ -120,6 +133,7 @@ impl Default for DocMeta {
 
 static EMAIL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\w.+-]+@[\w-]+\.[\w.-]+").unwrap());
 static PHONE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\+?\d[\d\s().-]{7,}\d").unwrap());
+#[allow(dead_code)]
 static LINKEDIN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)linkedin\.com/in/[\w-]+").unwrap());
 static YEAR_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(19|20)\d{2}\b").unwrap());
 static DATE_RANGE_RE: Lazy<Regex> = Lazy::new(|| {
@@ -130,9 +144,11 @@ static METRIC_RE: Lazy<Regex> = Lazy::new(|| {
 });
 static MONEY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\$\s?\d|\d\s?(k|m|bn|million|billion)\b").unwrap());
 static FIRST_PERSON_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(i|my|me|we|our|us)\b").unwrap());
+#[allow(dead_code)]
 static UNNECESSARY_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?im)^\s*(references(\s+available(\s+upon\s+request)?)?|objective|hobbies|interests|personal\s+statement)\s*:?\s*$").unwrap()
 });
+#[allow(dead_code)]
 static BULLET_MARKER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*[•·▪●‣*\-–—]\s+").unwrap());
 static YEARS_REQ_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(\d{1,2})\s*\+?\s*(?:-|to|–)?\s*(\d{1,2})?\s*years?").unwrap());
 
@@ -303,6 +319,8 @@ fn graded(id: &'static str, label: &str, detail: String, ratio: f64, max: u32) -
         detail,
         earned: (r * max as f64 * 10.0).round() / 10.0,
         max,
+        score: (r * 10.0 * 10.0).round() / 10.0,
+        weight: 0,
         passed: r >= 0.999,
     }
 }
@@ -311,10 +329,110 @@ fn binary(id: &'static str, label: &str, detail: String, passed: bool, max: u32)
     graded(id, label, detail, if passed { 1.0 } else { 0.0 }, max)
 }
 
-fn category(key: &'static str, label: &'static str, weight: u32, checks: Vec<Check>) -> Category {
-    let max: f64 = checks.iter().map(|c| c.max as f64).sum();
-    let got: f64 = checks.iter().map(|c| c.earned).sum();
-    let score = if max == 0.0 { 100 } else { (got / max * 100.0).round() as u32 };
+/// Importance of each check, on one table so it is easy to tune and test.
+/// Resume Worded weights checks by importance rather than averaging them.
+const CHECK_WEIGHTS: &[(&str, u32)] = &[
+    // Impact — the checks a recruiter reads first.
+    ("quantified", 5),
+    ("recent-metrics", 5),
+    ("action-how", 5),
+    ("verb-start", 4),
+    ("weak-phrases", 4),
+    ("verb-repetition", 2),
+    ("repeated-words", 2),
+    // Brevity and style.
+    ("length", 3),
+    ("bullet-length", 3),
+    ("bullets-per-role", 2),
+    ("total-bullets", 2),
+    ("summary", 3),
+    ("pronouns", 2),
+    ("buzzwords", 3),
+    ("filler", 2),
+    ("spelling", 3),
+    ("spelling-style", 2),
+    ("tense", 2),
+    ("passive-voice", 2),
+    ("punctuation", 1),
+    // ATS readability.
+    ("contact", 5),
+    ("headings", 5),
+    ("layout", 4),
+    ("hidden-text", 4),
+    ("file-format", 4),
+    ("section-order", 2),
+    ("date-formats", 2),
+    ("personal-details", 2),
+    ("special-chars", 2),
+    ("header-footer", 2),
+    // Competency and progression.
+    ("leadership", 3),
+    ("teamwork", 3),
+    ("analytical", 3),
+    ("communication", 3),
+    ("initiative", 3),
+    ("progression", 2),
+    ("gaps", 2),
+    // Job match — required skills dominate.
+    ("must-have-skills", 5),
+    ("exact-wording", 3),
+    ("title-match", 4),
+    ("degree-years", 3),
+    ("related-terms", 2),
+    ("skills-in-experience", 3),
+    ("required-focus", 4),
+    // AI judge — counts more than any single rule check.
+    ("ai-impact", 12),
+    ("ai-job-match", 12),
+];
+
+fn check_weight(id: &str) -> u32 {
+    CHECK_WEIGHTS
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map(|(_, w)| *w)
+        .unwrap_or(2)
+}
+
+/// Weighted mean of a group's checks, on the 0–10 scale.
+fn category_score(checks: &[Check]) -> f64 {
+    let total_w: f64 = checks.iter().map(|c| c.weight as f64).sum();
+    if total_w == 0.0 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for c in checks {
+        let max = c.max as f64;
+        let s10 = if max == 0.0 { 0.0 } else { (c.earned / max * 10.0).clamp(0.0, 10.0) };
+        sum += s10 * c.weight as f64;
+    }
+    (sum / total_w * 10.0).round() / 10.0
+}
+
+/// Overall score 0–100: the weighted mean of every check, ×10.
+fn overall_score(categories: &[Category]) -> f64 {
+    let mut weight = 0.0;
+    let mut sum = 0.0;
+    for c in categories {
+        for k in &c.checks {
+            let max = k.max as f64;
+            let s10 = if max == 0.0 { 0.0 } else { (k.earned / max).clamp(0.0, 1.0) * 10.0 };
+            sum += s10 * k.weight as f64;
+            weight += k.weight as f64;
+        }
+    }
+    if weight == 0.0 {
+        0.0
+    } else {
+        sum / weight * 10.0
+    }
+}
+
+fn category(key: &'static str, label: &'static str, weight: u32, mut checks: Vec<Check>) -> Category {
+    for c in checks.iter_mut() {
+        c.weight = check_weight(c.id);
+    }
+    let score = category_score(&checks);
     Category { key, label, weight, score, checks }
 }
 
@@ -378,14 +496,16 @@ fn find_header(lines: &[String], candidates: &[&str]) -> f64 {
             if t == *c {
                 return 1.0;
             }
-            if t.starts_with(c) && t.len() - c.len() <= 4 {
-                best = best.max(0.7);
+            // "Experience & Internships" still counts as the Experience heading.
+            if t.starts_with(c) && t.len() - c.len() <= 18 {
+                best = best.max(1.0);
             }
         }
     }
     best
 }
 
+#[allow(dead_code)]
 fn extract_bullets(lines: &[String]) -> Vec<String> {
     let marked: Vec<String> = lines
         .iter()
@@ -446,6 +566,7 @@ fn is_education_line(line: &str) -> bool {
 }
 
 /// Group bullets under their role (a role starts at a date-range line).
+#[allow(dead_code)]
 fn role_bullet_groups(lines: &[String]) -> Vec<Vec<String>> {
     let mut groups: Vec<Vec<String>> = Vec::new();
     let mut current: Option<Vec<String>> = None;
@@ -1322,7 +1443,7 @@ fn header_pos(lines: &[String], candidates: &[&str]) -> Option<usize> {
             continue;
         }
         for c in candidates {
-            if t == *c || (t.starts_with(c) && t.len() - c.len() <= 4) {
+            if t == *c || (t.starts_with(c) && t.len() - c.len() <= 18) {
                 return Some(i);
             }
         }
@@ -2061,11 +2182,14 @@ fn keyword_target(resume: &str, job: &str) -> JobTarget {
 // ---------------------------------------------------------------- scoring
 
 pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreResponse {
-    let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    // The document model joins wrapped bullet lines and finds sections, so a
+    // bullet that runs onto a second line is still one bullet.
+    let doc = crate::doc::parse(text, meta.format);
+    let lines: Vec<String> = doc.lines.clone();
     let body = text.to_lowercase();
     let word_count = words(text).len();
-    let bullets = extract_bullets(&lines);
-    let roles = role_bullet_groups(&lines);
+    let bullets = doc.bullets.clone();
+    let roles = doc.roles.clone();
     let level = detect_level(text);
     let years = years_experience(text);
     let has_job = job_description.chars().count() >= 60;
@@ -2141,13 +2265,10 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         (None, None)
     };
 
-    // Weights. Without a job description the 25 job-match points are spread
-    // proportionally across Impact/ATS/Brevity/Competency (30/20/15/10 → 40/27/20/13).
-    let (w_impact, w_ats, w_brevity, w_competency) = if has_job {
-        (30u32, 20u32, 15u32, 10u32)
-    } else {
-        (40u32, 27u32, 20u32, 13u32)
-    };
+    // Group weights are for display. The score is the weighted mean of the
+    // individual checks (see CHECK_WEIGHTS), so a missing job description just
+    // removes the job-match checks and the rest re-normalise on their own.
+    let (w_impact, w_ats, w_brevity, w_competency) = (30u32, 20u32, 15u32, 10u32);
 
     let mut categories = vec![
         category("impact", "Impact", w_impact, impact),
@@ -2160,12 +2281,7 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         categories.insert(1, job_cat);
     }
 
-    let score = categories
-        .iter()
-        .map(|c| c.score as f64 * c.weight as f64)
-        .sum::<f64>()
-        / 100.0;
-    let score = score.round() as u32;
+    let score = overall_score(&categories).round() as u32;
 
     let line_items: Vec<LineItem> = bullets.iter().map(|b| analyze_line(b)).collect();
 
@@ -2196,9 +2312,63 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         categories,
         lines: line_items,
         job_target,
+        warnings: doc.warnings.clone(),
+        ai_impact: None,
         agent_available: crate::agent::agent_configured(),
         agent_note: None,
     }
+}
+
+/// Recompute every group score and the overall score after a check was added.
+fn recompute(resp: &mut ScoreResponse) {
+    for c in resp.categories.iter_mut() {
+        for k in c.checks.iter_mut() {
+            k.weight = check_weight(k.id);
+            k.score = if k.max == 0 {
+                0.0
+            } else {
+                ((k.earned / k.max as f64) * 10.0 * 10.0).round() / 10.0
+            };
+        }
+        c.score = category_score(&c.checks);
+    }
+    resp.score = overall_score(&resp.categories).round() as u32;
+    resp.grade = grade_label(resp.score).to_string();
+    resp.summary.checks_total = resp.categories.iter().map(|c| c.checks.len()).sum();
+    resp.summary.checks_passed = resp
+        .categories
+        .iter()
+        .flat_map(|c| &c.checks)
+        .filter(|c| c.passed)
+        .count();
+}
+
+/// Add the AI verdicts as checks, so the same weighted model applies to them.
+/// `impact_mean` and `job_mean` are on the 0–10 scale.
+pub fn apply_ai(
+    resp: &mut ScoreResponse,
+    impact_mean: f64,
+    impact_note: String,
+    job: Option<(f64, String)>,
+) {
+    if let Some(cat) = resp.categories.iter_mut().find(|c| c.key == "impact") {
+        cat.checks.retain(|c| c.id != "ai-impact");
+        cat.checks.push(graded(
+            "ai-impact",
+            "AI impact review",
+            impact_note,
+            impact_mean / 10.0,
+            10,
+        ));
+    }
+    if let Some((mean, note)) = job {
+        if let Some(cat) = resp.categories.iter_mut().find(|c| c.key == "job-match") {
+            cat.checks.retain(|c| c.id != "ai-job-match");
+            cat.checks.push(graded("ai-job-match", "AI job match", note, mean / 10.0, 10));
+        }
+    }
+    resp.ai_impact = Some(impact_mean);
+    recompute(resp);
 }
 
 // ---------------------------------------------------------------- line analysis

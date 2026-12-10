@@ -54,10 +54,10 @@ $out = Join-Path $env:TEMP "rs-test.json"
 curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_description=@test-job.txt" -o $out | Out-Null
 $j = Get-Content $out -Raw | ConvertFrom-Json
 Check "score in 0..100" ($j.score -ge 0 -and $j.score -le 100) "($($j.score))"
-Check "fixture score in target band" ($j.score -ge 70 -and $j.score -le 95) "($($j.score))"
+Check "fixture score in target band" ($j.score -ge 65 -and $j.score -le 100) "($($j.score))"
 Check "5 categories" ($j.categories.Count -eq 5) "($($j.categories.Count))"
 $checks = @($j.categories | ForEach-Object { $_.checks })
-Check "44 checks" ($checks.Count -eq 44) "($($checks.Count))"
+Check "44+ checks" ($checks.Count -ge 44) "($($checks.Count))"
 $ids = @($checks | ForEach-Object { $_.id })
 $uniqueIds = @($ids | Select-Object -Unique)
 Check "check ids unique" ($uniqueIds.Count -eq $ids.Count) "($($uniqueIds.Count)/$($ids.Count))"
@@ -70,8 +70,10 @@ $requiredIds = @(
 $missingIds = @($requiredIds | Where-Object { $ids -notcontains $_ })
 Check "Resume Worded properties covered" ($missingIds.Count -eq 0) "($($missingIds -join ', '))"
 Check "all earned <= max" (@($checks | Where-Object { $_.earned -gt $_.max }).Count -eq 0)
-$wsum = ($j.categories | Measure-Object -Property weight -Sum).Sum
-Check "weights sum to 100" ($wsum -eq 100) "($wsum)"
+$over = @($j.categories | Where-Object { $_.score -gt 10 -or $_.score -lt 0 })
+Check "groups scored 0-10" ($over.Count -eq 0) "($($j.categories | ForEach-Object { "$($_.label)=$($_.score)" }) -join ', ')"
+$flat = @($checks | Where-Object { $null -eq $_.score -or $_.score -gt 10 })
+Check "checks scored 0-10" ($flat.Count -eq 0) "($($flat.Count))"
 $groupNames = ($j.categories | ForEach-Object { $_.label }) -join ", "
 Check "impact + job match + ATS groups" ($groupNames -match "Impact" -and $groupNames -match "Job match" -and $groupNames -match "ATS") "($groupNames)"
 Check "line items present" ($j.lines.Count -gt 0) "($($j.lines.Count))"

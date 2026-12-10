@@ -1,79 +1,89 @@
 # ResumeScore — Resume Score Agent
 
-A Resume Worded-style resume score checker built in **Rust** for performance:
-a deterministic scoring engine (the same resume always gets the same score)
-plus an **optional AI rewrite agent** that rewrites your flagged bullet points.
+A Resume Worded-style resume score checker in **Rust**. It has two parts:
 
-## Features
+1. **A deterministic rules engine** for the checks that can be measured exactly:
+   format, ATS parsing, length, spelling, dates, keyword coverage.
+2. **An optional AI judge** for the checks that need meaning: whether a bullet
+   shows real impact, and whether the resume answers the job posting.
 
-- **Drag & drop upload** — PDF, DOCX or TXT (max 5 MB), or paste text
-- **Two scoring modes, chosen in the UI**:
-  - **Score my resume** (regular) — rates the resume on its own; the job-match
-    weight is redistributed across the other groups.
-  - **Match a job description** — paste the posting and a 25-point job-match
-    group is added (skills, exact wording, title, degree/years, synonyms).
-- **0–100 weighted score** across 5 groups, **44 graded checks** (37 in
-  resume-only mode) with partial credit (a check can earn `7/10` instead of a
-  flat pass/fail):
+The same input always gives the same score, because AI answers are cached by
+hash of (model, prompt version, text).
 
-  | Group | Weight | What it checks |
-  |---|---|---|
-  | Impact | 30 | quantified results overall and in the most recent role, power-verb first word, weak duty phrases, action + how + result structure, repeated opening verbs, repeated wording |
-  | Job match | 25 | must-have skills (highest ATS weight), exact posting wording, job-title match, degree/years, synonym map (`JS`↔`JavaScript`), skills shown in experience bullets, required-vs-preferred coverage |
-  | ATS readability | 20 | plain-text contact info, standard headings, single-column layout (tables/images/text boxes detected from the file), hidden-text/stuffing, parseable format, section order, date-format consistency, personal details, icon/emoji symbols, contact in a DOCX header/footer |
-  | Brevity & style | 15 | seniority-aware length and page estimate, 10–25 word bullets, 3–6 bullets per role, total bullet count, summary, pronouns, buzzwords/clichés, filler, spelling, US/UK consistency, tense, passive voice, punctuation |
-  | Competency & progression | 10 | leadership, teamwork, analytical, communication, initiative/ownership, promotions/growing scope/timeline, unexplained employment gaps |
+## How the score is calculated
 
-  Without a job description the 25 job-match points are redistributed across the
-  other groups proportionally (**40 / 27 / 20 / 13**), so every score is out of 100.
-  The overall score is the weighted average of the group scores, so it moves
-  smoothly and each fix shows exactly how many points it is worth.
+Resume Worded's help centre says every check is scored **0–10** and the overall
+score is a **weighted mean of the checks** — not of big groups. This engine
+follows that model:
 
-### Researched against Resume Worded
+- every check returns a score from 0 to 10, with partial credit (7.4/10, not
+  just pass or fail);
+- each check has an **importance weight** in one table (`CHECK_WEIGHTS` in
+  `src/score.rs`), so a missing email costs more than a stray double space;
+- the overall score is `weighted mean of checks × 10`, so a perfect resume is
+  100;
+- group scores (Impact, Job match, ATS, Brevity & style, Competency) use the same
+  0–10 scale and the same weighting.
 
-Resume Worded's published methodology runs 30+ checks (up to ~40 by seniority)
-across Impact, Brevity, Style and Structure/ATS, plus growth/leadership signals.
-Its score guide says **85+ is good and 90+ is ideal**; its Targeted Resume
-relevancy score weights **required qualifications above preferred skills** and
-calls **80+ well matched**. This engine covers those properties:
+The published guide marks **85+ as good and 90+ as ideal**; the report uses the
+same bands. Without a job description the job-match checks are simply absent and
+the remaining checks re-normalise on their own.
 
-| Resume Worded area | Properties implemented here |
+### The checks
+
+| Group | What it checks |
 |---|---|
-| Impact | quantified results, recent-role metrics, strong action verbs, duty-phrase removal, action + how + result, verb repetition, repeated wording, tense consistency |
-| Brevity | seniority-aware length/page estimate, bullet length, bullets per role, total bullet count, summary length |
-| Style | buzzwords/clichés, passive voice, personal pronouns, filler, spelling, US/UK consistency, punctuation consistency, date consistency |
-| Structure / ATS | contact info, standard headings, section order, single-column layout, tables/images, hidden text/stuffing, header/footer contact, icon/emoji risk, file format |
-| Growth & leadership | leadership, teamwork, analytical, communication, initiative/ownership, progression, employment gaps |
-| Targeted Resume | must-have skills, exact wording, title match, degree/years, synonyms, skills shown in experience, required-vs-preferred weighting |
+| Impact | quantified results overall and in the most recent role, power-verb first word, weak duty phrases, action + how + result structure, repeated opening verbs, repeated wording, **AI impact review** |
+| Job match | must-have skills, exact posting wording, job-title match, degree/years, synonym map (`JS`↔`JavaScript`), skills shown in experience bullets, required-vs-preferred coverage, **AI job match** |
+| ATS readability | plain-text contact info, standard headings, single-column layout (tables/images/text boxes detected from the file), hidden-text/stuffing, parseable format, section order, date-format consistency, personal details, icon/emoji symbols, contact in a DOCX header/footer |
+| Brevity & style | seniority-aware length and page estimate, 10–25 word bullets, 3–6 bullets per role, total bullet count, summary, pronouns, buzzwords/clichés, filler, spelling, US/UK consistency, tense, passive voice, punctuation |
+| Competency & progression | leadership, teamwork, analytical, communication, initiative/ownership, promotions/growing scope/timeline, unexplained employment gaps |
 
-Sources: [Resume Worded score guide](https://resumeworded.com/score-guide),
-[CV fixer checks](https://resumeworded.com/cv-fixer),
-[Resume Tailor](https://resumeworded.com/resume-tailor),
-[how the score is calculated](https://help.resumeworded.com/article/33-how-is-my-score-calculated).
+## Accurate parsing
 
-- **Line-by-line review** — every bullet flagged ✓ strong / ⚑ fix, with the named
-  reason and a concrete suggestion
-- **Rewrite agent with zero API** — every flagged line also gets a rewritten
-  version produced by the **local rules agent** (strips first-person, replaces
-  weak openers like "responsible for" with power verbs, drops vague scope words,
-  forces an action-verb opening — never invents metrics). Configure a model
-  agent (cloud key *or* a local Ollama/GGUF server) and it takes over instead.
-- **Job targeting** (job-match mode) — paste a job description for a weighted
-  relevancy score plus matched / missing keywords, required-vs-preferred
-  coverage, and a check that matched skills appear in your experience bullets.
-  **Role-specific keyword banks** (software engineer, data scientist, product
-  manager, marketing, sales, nurse, teacher, accountant, designer, project
-  manager) weight the terms a screener for that role actually filters on 3x,
-  general skill vocabulary 2x, prose 1x.
-- **Print/export** the report from the browser
-- **Your progress** — score history chart stored locally in your browser
-  (never uploaded), with best/first-run deltas like Resume Worded
+Raw text from a PDF is not a resume. It is a set of lines, and a bullet that
+wraps onto the next line becomes two bullets. That broke most checks before, so
+the parser now builds a document model (`src/doc.rs`):
+
+- **DOCX**: read paragraph by paragraph. Word list numbering (`w:numPr`) becomes
+  `•`, tabs and line breaks are kept, so bullets survive.
+- **PDF**: read the text, then re-join wrapped lines. A line is joined when it
+  starts lowercase, starts with a connector word, starts with a number, or
+  breaks a hyphenated word. Two bullets are never joined just because the first
+  one is long.
+- **Sections, roles, bullets**: headings are found by keyword, by ALL-CAPS
+  short label, or by shape; dated role lines split the bullets into roles.
+- **Honest warnings**: if a PDF has no bullet characters or a file yields very
+  little text, the report says the layout may be misread and asks for a DOCX
+  instead of inventing points.
+
+## AI judge (optional)
+
+```powershell
+# resume-score-agent\.env  (gitignored)
+RESUME_AGENT_API_KEY=sk-...
+RESUME_AGENT_MODEL=gpt-4o-mini          # optional
+OPENAI_BASE_URL=https://api.openai.com/v1   # any OpenAI-compatible endpoint
+```
+
+- **Impact**: the bullets are sent once; the model returns a 0–10 impact score,
+  a short reason, and a safe rewrite for each bullet.
+- **Job match**: the model extracts required and preferred qualifications and
+  looks for evidence in the resume. Required counts more than preferred.
+- **Guardrails**: temperature 0; the rewrite is dropped if it contains a number
+  that is not in the original bullet; answers are cached in `.cache/ai-cache.json`
+  so the same resume scores the same every run.
+- **No key**: the app runs rules-only, says so in the report, and still gives
+  every line a rewrite from the local rules agent.
+
+Without a key the app is 100% local, free and instant.
 
 ## Run
 
 ```powershell
-.\build.ps1            # MSVC toolchain + xwin SDK (no admin needed)
-.\build.ps1 --run      # build and start the server
+.\build.ps1                # build (MSVC toolchain + xwin SDK, no admin needed)
+.\build.ps1 --run          # build and start the server
+.\build.ps1 --test         # run the test suite
 # → http://127.0.0.1:3000
 ```
 
@@ -82,36 +92,50 @@ at the xwin-splatted Windows SDK + CRT at `C:\Users\saiga\.xwin\splat`, so it wo
 without a full Visual Studio or Windows SDK install. The `target/` dir is kept off
 OneDrive (`C:\Users\saiga\.build-cache\...`) because sync locks break build scripts.
 
-## Enable the AI agent (optional)
+If port 3000 is taken, set `BIND_ADDR`:
 
 ```powershell
-$env:RESUME_AGENT_API_KEY = "sk-..."        # or OPENAI_API_KEY
-$env:RESUME_AGENT_MODEL   = "gpt-4o-mini"   # optional
-$env:OPENAI_BASE_URL      = "https://api.openai.com/v1"  # any OpenAI-compatible endpoint
-.\build.ps1 --run
+$env:BIND_ADDR = "127.0.0.1:3011"; .\build-cache\...\resume-score-agent.exe
 ```
 
-Without a key the app is 100% local, free and instant — every score and
-suggestion is computed by the deterministic engine.
+## Features
+
+- **Drag & drop upload** — PDF, DOCX or TXT (max 5 MB), or paste text
+- **Two scoring modes** — score the resume on its own, or paste a job
+  description for a job-matched score with matched and missing keywords
+- **Line-by-line review** — every bullet flagged ✓ strong / ⚑ fix, with the
+  reason, a suggestion and a rewrite
+- **Job targeting** — role-specific keyword banks (software engineer, data
+  scientist, product manager, marketing, sales, nurse, teacher, accountant,
+  designer, project manager) weight the terms a screener for that role filters on
+- **Print/export** the report from the browser
+- **Your progress** — score history in browser localStorage, never uploaded
 
 ## Architecture
 
 ```
+src/lib.rs     module entry point, used by the binary and the tests
 src/main.rs    axum server: POST /api/score (multipart) + static frontend
-src/parse.rs   PDF (pdf-extract) and DOCX (zip + XML) text extraction
-src/score.rs   deterministic engine: 44 graded checks + line analysis + keywords
-src/agent.rs   optional OpenAI-compatible rewrite agent (rules-only fallback)
+src/parse.rs   PDF and DOCX text extraction (DOCX paragraph-aware)
+src/doc.rs     document model: merged lines, sections, roles, bullets
+src/score.rs   rules engine: 44 checks, weights, line analysis, keywords
+src/ai.rs      optional AI judge (impact + job match) with a hash cache
+src/agent.rs   OpenAI-compatible rewrite agent (rules-only fallback)
 static/        drag-and-drop frontend, scanning animation, score report
 ```
 
 ## Tests
 
-`test-resume.txt`, `test-resume.pdf`, `test-resume.docx` and `test-job.txt`
-are fixtures — all three resume formats must return the same score.
-`test-bad.txt` is a negative fixture: it deliberately contains pronouns,
-buzzwords, passive voice, mixed date formats, personal details and an
-employment gap, and the suite asserts those checks fail. Set `mode=regular` or
-`mode=job` explicitly (omit it and the API auto-detects):
+`.\build.ps1 --test` runs the parser and scoring tests:
+
+- `tests/parse.rs` — wrapped bullets join, bullets group under their role,
+  headings are found, a role header needs a date, the PDF fixture parses.
+- `tests/score.rs` — the score is deterministic; adding a metric never lowers
+  impact; a duty list scores under 60; a strong fixture reaches 85+; a required
+  job skill raises the score; every group and check stays on the 0–10 scale.
+
+`test-resume.txt`, `test-resume.pdf`, `test-resume.docx` and `test-job.txt` are
+API fixtures. `test.ps1` checks the running server.
 
 ```powershell
 # resume-only score
@@ -120,6 +144,13 @@ curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "
 # compare against a posting
 curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "mode=job" -F "job_description=@test-job.txt"
 ```
+
+## Accuracy limit
+
+The weights and thresholds follow Resume Worded's **published** method, not its
+private implementation, and there is no set of real Resume Worded reports to
+compare against. The score is consistent and every check is explainable, but it
+is not a copy of their number.
 
 Privacy: uploads are parsed in memory (PDF staging file is deleted immediately);
 nothing is sent anywhere unless you configure an AI API key.

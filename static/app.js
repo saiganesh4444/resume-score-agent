@@ -229,9 +229,13 @@ function render(data) {
   $("chip-lines").textContent = `${data.summary.strong_lines} strong · ${data.summary.fix_lines} to fix`;
   $("chip-words").textContent = `${data.summary.word_count} words · ${data.summary.bullet_count} bullets`;
   const chipAgent = $("chip-agent");
-  chipAgent.hidden = !data.agent_available && !data.agent_note;
-  if (data.agent_available) chipAgent.textContent = "🤖 AI model agent active";
+  chipAgent.hidden = !data.agent_available && !data.agent_note && data.ai_impact == null;
+  if (data.ai_impact != null) chipAgent.textContent = `🤖 AI impact ${Number(data.ai_impact).toFixed(1)}/10`;
+  else if (data.agent_available) chipAgent.textContent = "🤖 rules only · AI judge off";
   else if (data.agent_note) chipAgent.textContent = "🤖 local rewrite agent";
+  if (data.warnings && data.warnings.length) {
+    $("score-note").textContent += ` · ${data.warnings.join(" · ")}`;
+  }
 
   renderProgress(data.score);
 
@@ -265,12 +269,12 @@ function renderCategories(categories) {
       <li class="${k.passed ? "pass" : "fail"}">
         <span class="tick">${k.passed ? "✓" : "!"}</span>
         <span>${esc(k.label)}<span class="detail">${esc(k.detail)}</span></span>
-        <span class="pts">${fmtPts(k)}/${k.max}</span>
-      </li>`).join("");
+                    <span class="pts">${Number(k.score ?? 0).toFixed(1)}/10</span>
+          </li>`).join("");
     return `
     <div class="cat-card">
-      <div class="cat-top"><h4>${esc(c.label)}</h4><span class="cat-score">${c.score}</span></div>
-      <div class="bar"><i data-w="${c.score}"></i></div>
+      <div class="cat-top"><h4>${esc(c.label)}</h4><span class="cat-score">${Number(c.score).toFixed(1)}/10</span></div>
+      <div class="bar"><i data-w="${Number(c.score) * 10}"></i></div>
       <ul class="cat-checks">${checksHtml}</ul>
     </div>`;
   }).join("");
@@ -344,16 +348,16 @@ function renderChecks(categories) {
         const detailHtml = esc(k.detail);
         // build a helpful "what to do" hint from the detail
         return `
-        <div class="check-row ${passed ? "pass" : "fail"}" data-id="${k.id}" data-label="${esc(k.label)}" data-detail="${detailHtml}" data-pts="${fmtPts(k)}/${k.max}">
+        <div class="check-row ${passed ? "pass" : "fail"}" data-id="${k.id}" data-label="${esc(k.label)}" data-detail="${detailHtml}" data-pts="${Number(k.score ?? 0).toFixed(1)}/10">
           <span class="status">${passed ? "✓" : "!"}</span>
           <span class="label">${esc(k.label)}</span>
           <span class="detail">${detailHtml}</span>
-          <span class="pts">${fmtPts(k)}/${k.max}</span>
+          <span class="pts">${Number(k.score ?? 0).toFixed(1)}/10</span>
         </div>`;
       }).join("");
     return `
     <div class="check-group">
-      <h4>${esc(c.label)} — ${c.score}/100 <span class="count">${c.checks.filter((k) => k.passed).length}/${c.checks.length} passed</span></h4>
+      <h4>${esc(c.label)} — ${Number(c.score).toFixed(1)}/10 <span class="count">${c.checks.filter((k) => k.passed).length}/${c.checks.length} passed</span></h4>
       ${rows}
       <div class="check-detail" id="detail-${c.label.replace(/\s+/g, '-')}"></div>
     </div>`;

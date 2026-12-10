@@ -19,7 +19,7 @@ pub fn agent_configured() -> bool {
 }
 
 /// Cloud API key present, or a localhost endpoint configured (Ollama etc.).
-fn endpoint() -> Option<(String, String, String)> {
+pub fn endpoint() -> Option<(String, String, String)> {
     let base = base_url();
     let key = api_key();
     match key {

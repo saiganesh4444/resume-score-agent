@@ -1,19 +1,17 @@
-mod agent;
-mod parse;
-mod score;
-
 use axum::{
     extract::{DefaultBodyLimit, Multipart},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
 };
+use resume_score_agent::{agent, ai, doc, parse, score};
 use tower_http::services::ServeDir;
 
 const MAX_UPLOAD_BYTES: usize = 5 * 1024 * 1024; // 5 MB
 
 #[tokio::main]
 async fn main() {
+    load_env();
     let app = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/score", post(score_handler))
@@ -25,7 +23,32 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("cannot bind {addr}: {e}"));
     println!("Resume Score Agent listening on http://{addr}");
+    if ai::configured() {
+        println!("AI judge: enabled");
+    } else {
+        println!("AI judge: off (set RESUME_AGENT_API_KEY in .env to enable)");
+    }
     axum::serve(listener, app).await.expect("server error");
+}
+
+/// Minimal `.env` loader: KEY=value lines, no dependency, existing env wins.
+fn load_env() {
+    let Ok(text) = std::fs::read_to_string(".env") else {
+        return;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let value = v.trim().trim_matches('"').trim_matches('\'');
+            if !key.is_empty() && std::env::var(key).is_err() {
+                std::env::set_var(key, value);
+            }
+        }
+    }
 }
 
 fn bad_request(msg: impl Into<String>) -> (StatusCode, String) {
@@ -89,9 +112,9 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
     }
 
     // Scoring mode:
-    //   "regular" — score the resume on its own; job-match weight is redistributed
+    //   "regular" — score the resume on its own
     //   "job"     — compare against the pasted description (required)
-    //   absent    — auto: use the description when it is substantial (API default)
+    //   absent    — auto: use the description when it is substantial
     let mode = mode.trim().to_lowercase();
     if !mode.is_empty() && mode != "regular" && mode != "job" {
         return Err(bad_request("mode must be 'regular' or 'job'"));
@@ -111,15 +134,70 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
 
     let mut response = score::score_resume(&text, job_for_scoring, meta);
 
-    // Rewrite pass. Preferred: model agent (cloud key or local Ollama endpoint).
-    // Fallback: the deterministic local agent, which always runs — so every
-    // flagged line gets a concrete rewritten version with no API at all.
+    // AI judge: impact per bullet, and job match when a description is given.
+    let document = doc::parse(&text, meta.format);
+    let mut ai_note: Option<String> = None;
+    if ai::configured() && !document.bullets.is_empty() {
+        match ai::judge_impact(&document.bullets).await {
+            Some(verdicts) => {
+                let mut total = 0.0;
+                let mut judged = 0.0;
+                for (line, verdict) in response.lines.iter_mut().zip(verdicts.iter()) {
+                    total += verdict.impact;
+                    judged += 1.0;
+                    if !verdict.reason.is_empty() {
+                        line.reason = format!(
+                            "{} · AI {:.1}/10: {}",
+                            line.reason.trim_end_matches('.'),
+                            verdict.impact,
+                            verdict.reason
+                        );
+                    }
+                    if verdict.impact < 6.0 {
+                        line.status = "fix";
+                    }
+                    if let Some(rewrite) = &verdict.rewrite {
+                        line.ai_rewrite = Some(rewrite.clone());
+                    }
+                }
+                if judged > 0.0 {
+                    let mean = total / judged;
+                    let job = if wants_job {
+                        ai::judge_job(job_for_scoring, &text, &document.bullets)
+                            .await
+                            .map(|j| {
+                                let mut note = j.note.clone();
+                                if !j.missing_required.is_empty() {
+                                    note = format!(
+                                        "{} Missing evidence: {}",
+                                        note,
+                                        j.missing_required.join(", ")
+                                    );
+                                }
+                                (j.match_score, note)
+                            })
+                    } else {
+                        None
+                    };
+                    let note = format!("mean {:.1}/10 across {} bullets", mean, judged as usize);
+                    score::apply_ai(&mut response, mean, note, job);
+                }
+            }
+            None => {
+                ai_note = Some("AI judge did not answer — score is rules-only".into());
+            }
+        }
+    }
+
+    // Rewrite pass for lines the AI did not rewrite. Preferred: model agent.
+    // Fallback: the deterministic local agent, which needs no API.
     let mut used_local = false;
-    if agent::agent_configured() {
+    if agent::agent_configured() && response.lines.iter().any(|l| l.ai_rewrite.is_none() && l.status == "fix")
+    {
         match agent::rewrite_fix_lines(&text, &response.lines).await {
             Some(rewrites) => {
                 for (line, rewrite) in response.lines.iter_mut().zip(rewrites) {
-                    if line.status == "fix" && !rewrite.is_empty() {
+                    if line.status == "fix" && !rewrite.is_empty() && line.ai_rewrite.is_none() {
                         line.ai_rewrite = Some(rewrite);
                     }
                 }
@@ -137,13 +215,22 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
     if used_local {
         for line in response.lines.iter_mut() {
             if line.status == "fix" && line.ai_rewrite.is_none() {
-                let replacement = agent::local_rewrite(line);
-                line.ai_rewrite = replacement;
+                line.ai_rewrite = agent::local_rewrite(line);
             }
         }
         if response.agent_note.is_none() {
-            response.agent_note = Some("local rewrite agent (no API needed)".into());
+            response.agent_note = Some(if response.ai_impact.is_some() {
+                "AI impact review on · local rewrite agent".into()
+            } else {
+                "local rewrite agent (no API needed)".into()
+            });
         }
+    }
+    if let Some(note) = ai_note {
+        response.agent_note = Some(match response.agent_note {
+            Some(existing) => format!("{existing}; {note}"),
+            None => note,
+        });
     }
 
     Ok(Json(response))
