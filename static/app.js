@@ -53,6 +53,22 @@ function showError(msg) {
   formError.textContent = msg;
 }
 
+/* ---------------- scoring mode ---------------- */
+let scoringMode = "regular";
+const modeButtons = [...document.querySelectorAll(".mode-opt")];
+
+function setMode(mode) {
+  scoringMode = mode;
+  modeButtons.forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  $("jd-block").hidden = mode !== "job";
+  showError("");
+}
+modeButtons.forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+
 /* ---------------- submit ---------------- */
 scoreBtn.addEventListener("click", submit);
 document.addEventListener("keydown", (e) => {
@@ -64,14 +80,20 @@ async function submit() {
   if (!selectedFile && text.length < 40) {
     return showError("Drop a file or paste your resume text first.");
   }
+  const jd = $("job-desc").value.trim();
+  if (scoringMode === "job" && jd.length < 60) {
+    return showError(
+      "Paste the job description (at least a sentence) — or switch to resume-only scoring."
+    );
+  }
   showError("");
   scoreBtn.disabled = true;
 
   const form = new FormData();
   if (selectedFile) form.append("file", selectedFile);
   if (text) form.append("text", text);
-  const jd = $("job-desc").value.trim();
-  if (jd) form.append("job_description", jd);
+  form.append("mode", scoringMode);
+  if (scoringMode === "job" && jd) form.append("job_description", jd);
 
   show("scanning");
   animateScan();
@@ -158,6 +180,8 @@ function render(data) {
   animateNumber($("score-value"), data.score);
 
   $("chip-passed").textContent = `${data.summary.checks_passed}/${data.summary.checks_total} checks passed`;
+  $("chip-mode").textContent =
+    data.summary.mode === "job" ? "🎯 Job-matched score" : "📄 Resume-only score";
   $("chip-lines").textContent = `${data.summary.strong_lines} strong · ${data.summary.fix_lines} to fix`;
   $("chip-words").textContent = `${data.summary.word_count} words · ${data.summary.bullet_count} bullets`;
   $("chip-agent").hidden = !data.agent_available && !data.agent_note;
@@ -349,6 +373,8 @@ $("again-btn").addEventListener("click", () => {
   selectedFile = null;
   fileInput.value = "";
   $("paste-text").value = "";
+  $("job-desc").value = "";
+  setMode("regular");
   dropzone.querySelector(".dz-main").textContent = "Drag & drop your resume here";
   dropzone.querySelector(".dz-sub").innerHTML = 'PDF, DOCX or TXT · max 5 MB · or <u id="browse">browse files</u>';
   $("browse").addEventListener("click", (e) => {

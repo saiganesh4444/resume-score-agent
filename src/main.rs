@@ -36,6 +36,7 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
     let mut text = String::new();
     let mut meta = score::DocMeta::default();
     let mut job_description = String::new();
+    let mut mode = String::new();
 
     while let Some(field) = multipart
         .next_field()
@@ -71,6 +72,12 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
                     .await
                     .map_err(|e| bad_request(format!("could not read job description: {e}")))?;
             }
+            "mode" => {
+                mode = field
+                    .text()
+                    .await
+                    .map_err(|e| bad_request(format!("could not read mode: {e}")))?;
+            }
             _ => {}
         }
     }
@@ -81,7 +88,28 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
         ));
     }
 
-    let mut response = score::score_resume(&text, job_description.trim(), meta);
+    // Scoring mode:
+    //   "regular" — score the resume on its own; job-match weight is redistributed
+    //   "job"     — compare against the pasted description (required)
+    //   absent    — auto: use the description when it is substantial (API default)
+    let mode = mode.trim().to_lowercase();
+    if !mode.is_empty() && mode != "regular" && mode != "job" {
+        return Err(bad_request("mode must be 'regular' or 'job'"));
+    }
+    let jd_len = job_description.trim().chars().count();
+    let wants_job = match mode.as_str() {
+        "regular" => false,
+        "job" => true,
+        _ => jd_len >= 60,
+    };
+    if wants_job && jd_len < 60 {
+        return Err(bad_request(
+            "paste a job description (at least a sentence) or choose resume-only scoring",
+        ));
+    }
+    let job_for_scoring = if wants_job { job_description.trim() } else { "" };
+
+    let mut response = score::score_resume(&text, job_for_scoring, meta);
 
     // Rewrite pass. Preferred: model agent (cloud key or local Ollama endpoint).
     // Fallback: the deterministic local agent, which always runs — so every

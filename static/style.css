@@ -88,6 +88,20 @@ textarea:focus { outline: 2px solid #c7d2fe; border-color: var(--accent); }
 .jd-label { display: block; margin-top: 16px; font-size: 14px; font-weight: 700; }
 .jd-label span { font-weight: 400; color: var(--muted); }
 
+/* scoring mode: resume-only vs job-description comparison */
+.mode-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.mode-opt {
+  display: flex; flex-direction: column; gap: 2px; text-align: left;
+  border: 1px solid var(--line); border-radius: 12px; background: #fafaff;
+  padding: 10px 12px; cursor: pointer; font: inherit; transition: .15s;
+}
+.mode-opt strong { font-size: 13.5px; }
+.mode-opt span { color: var(--muted); font-size: 12px; }
+.mode-opt:hover { border-color: #c7cbe0; background: #f5f5ff; }
+.mode-opt.active { border-color: var(--accent); background: #eef0ff; box-shadow: inset 0 0 0 1px var(--accent); }
+.mode-opt.active strong { color: var(--accent); }
+@media (max-width: 480px) { .mode-picker { grid-template-columns: 1fr; } }
+
 .primary {
   width: 100%; margin-top: 16px; border: 0; cursor: pointer;
   background: linear-gradient(90deg, var(--accent), var(--accent-2));

@@ -23,7 +23,7 @@
           ATS readability, brevity and competency — plus line-by-line fixes and an AI rewrite agent.
         </p>
         <div class="hero-stats">
-          <div><strong id="stat-checks">30</strong><span>recruiter checks</span></div>
+          <div><strong id="stat-checks">26</strong><span>recruiter checks</span></div>
           <div><strong>0–100</strong><span>weighted score</span></div>
           <div><strong id="stat-agent">rules</strong><span>+ AI agent</span></div>
         </div>
@@ -43,10 +43,23 @@
           <textarea id="paste-text" rows="6" placeholder="Paste your resume text…"></textarea>
         </details>
 
-        <label class="jd-label" for="job-desc">
-          Optional: paste a job description <span>→ get a relevancy score + missing keywords</span>
-        </label>
-        <textarea id="job-desc" rows="3" placeholder="Paste a job description to target (optional)…"></textarea>
+        <div class="mode-picker" role="group" aria-label="Scoring mode">
+          <button type="button" class="mode-opt active" data-mode="regular" aria-pressed="true">
+            <strong>Score my resume</strong>
+            <span>Rate it on its own</span>
+          </button>
+          <button type="button" class="mode-opt" data-mode="job" aria-pressed="false">
+            <strong>Match a job description</strong>
+            <span>Adds a 25-point job match</span>
+          </button>
+        </div>
+
+        <div id="jd-block" hidden>
+          <label class="jd-label" for="job-desc">
+            Paste the job description <span>→ relevancy, missing keywords, title match</span>
+          </label>
+          <textarea id="job-desc" rows="3" placeholder="Paste the job description you're targeting…"></textarea>
+        </div>
 
         <button class="primary" id="score-btn">Score my resume →</button>
         <p class="form-error" id="form-error" hidden></p>
@@ -85,6 +98,7 @@
         <h2 id="score-headline">Your resume report</h2>
         <div class="stat-chips">
           <span class="chip ok" id="chip-passed">0/0 checks passed</span>
+          <span class="chip" id="chip-mode">Resume-only score</span>
           <span class="chip" id="chip-lines">0 strong · 0 to fix</span>
           <span class="chip" id="chip-words">0 words</span>
           <span class="chip" id="chip-agent" hidden>🤖 AI agent active</span>

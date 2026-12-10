@@ -7,6 +7,11 @@ plus an **optional AI rewrite agent** that rewrites your flagged bullet points.
 ## Features
 
 - **Drag & drop upload** — PDF, DOCX or TXT (max 5 MB), or paste text
+- **Two scoring modes, chosen in the UI**:
+  - **Score my resume** (regular) — rates the resume on its own; the job-match
+    weight is redistributed across the other groups.
+  - **Match a job description** — paste the posting and a 25-point job-match
+    group is added (skills, exact wording, title, degree/years, synonyms).
 - **0–100 weighted score** across 5 groups, **26 graded checks** with
   partial credit (a check can earn `7/10` instead of a flat pass/fail):
 
@@ -29,7 +34,7 @@ plus an **optional AI rewrite agent** that rewrites your flagged bullet points.
   weak openers like "responsible for" with power verbs, drops vague scope words,
   forces an action-verb opening — never invents metrics). Configure a model
   agent (cloud key *or* a local Ollama/GGUF server) and it takes over instead.
-- **Job targeting** (optional) — paste a job description for a weighted
+- **Job targeting** (job-match mode) — paste a job description for a weighted
   relevancy score plus matched / missing keywords. **Role-specific keyword
   banks** (software engineer, data scientist, product manager, marketing,
   sales, nurse, teacher, accountant, designer, project manager) weight the
@@ -77,10 +82,15 @@ static/        drag-and-drop frontend, scanning animation, score report
 ## Tests
 
 `test-resume.txt`, `test-resume.pdf`, `test-resume.docx` and `test-job.txt`
-are fixtures — all three resume formats must return the same score:
+are fixtures — all three resume formats must return the same score. Set
+`mode=regular` or `mode=job` explicitly (omit it and the API auto-detects):
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "job_description=@test-job.txt"
+# resume-only score
+curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "mode=regular"
+
+# compare against a posting
+curl.exe -X POST http://127.0.0.1:3000/api/score -F "file=@test-resume.pdf" -F "mode=job" -F "job_description=@test-job.txt"
 ```
 
 Privacy: uploads are parsed in memory (PDF staging file is deleted immediately);

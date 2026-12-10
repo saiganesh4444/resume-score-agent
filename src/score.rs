@@ -55,6 +55,7 @@ pub struct LineItem {
 
 #[derive(Serialize)]
 pub struct Summary {
+    pub mode: String, // "regular" | "job"
     pub checks_total: usize,
     pub checks_passed: usize,
     pub strong_lines: usize,
@@ -1432,6 +1433,7 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         score,
         grade: grade_label(score).to_string(),
         summary: Summary {
+            mode: if has_job { "job".into() } else { "regular".into() },
             checks_total,
             checks_passed,
             strong_lines: line_items.iter().filter(|l| l.status == "strong").count(),

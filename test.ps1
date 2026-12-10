@@ -74,6 +74,25 @@ $j2 = Get-Content $out2 -Raw | ConvertFrom-Json
 Check "4 groups without job description" ($j2.categories.Count -eq 4) "($($j2.categories.Count))"
 $w2 = ($j2.categories | Measure-Object -Property weight -Sum).Sum
 Check "weights sum to 100 without JD" ($w2 -eq 100) "($w2)"
+
+Write-Host ""
+Write-Host "== scoring modes ==" -ForegroundColor Cyan
+# explicit resume-only mode must ignore a pasted job description
+$out3 = Join-Path $env:TEMP "rs-test-regular.json"
+curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_description=@test-job.txt" -F "mode=regular" -o $out3 | Out-Null
+$j3 = Get-Content $out3 -Raw | ConvertFrom-Json
+Check "regular mode ignores JD" ($j3.categories.Count -eq 4 -and $null -eq $j3.job_target) "($($j3.categories.Count) groups)"
+Check "regular mode labelled" ($j3.summary.mode -eq "regular") "($($j3.summary.mode))"
+
+# job mode without a description is rejected
+$r = curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "mode=job" -w "|%{http_code}"
+Check "job mode needs a description" ($r -match "\|400$") $r
+
+# job mode applies the 25-point job match group
+$out4 = Join-Path $env:TEMP "rs-test-job.json"
+curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_description=@test-job.txt" -F "mode=job" -o $out4 | Out-Null
+$j4 = Get-Content $out4 -Raw | ConvertFrom-Json
+Check "job mode applies job match" ($j4.categories.Count -eq 5 -and $j4.summary.mode -eq "job") "($($j4.categories.Count) groups)"
 Check "model agent off without key" ($j.agent_available -eq $false)
 Check "local rewrite agent noted" ($j.agent_note -match "local") "($($j.agent_note))"
 
