@@ -124,6 +124,79 @@ fn an_intern_resume_is_not_interview_ready() {
     );
 }
 
+const SENIOR: &str = "ANITA RAO\n\
+anita.rao@example.com | +1 415 555 0198 | San Francisco, CA | linkedin.com/in/anitaroa\n\n\
+SUMMARY\n\
+Senior data analyst with nine years of experience leading measurement for retail and logistics teams.\n\
+Owns the analytics roadmap for a $40M product line, mentors four analysts and sets the team SQL standard.\n\
+Turns messy operational data into forecasts that planners trust across 210 stores and three regions.\n\n\
+EXPERIENCE\n\
+Senior Data Analyst — Northwind Retail, San Francisco    Mar 2022 – Present\n\
+• Led six analysts to rebuild the sales forecast, which cut stock-outs by 23% across 210 stores\n\
+• Built a Power BI suite that replaced 14 manual reports and saved 320 analyst hours each quarter\n\
+• Owned the pricing programme after promotion, where nine weekly KPIs guide three department heads\n\
+• Trained 12 planners on SQL through eight workshops, and raised self-service adoption from 31% to 74%\n\
+• Cut monthly close time by 5 days by automating reconciliation of 48,000 supplier records\n\
+• Mentored two analysts through a nine-month rotation and both now lead their own store groups\n\n\
+Data Analyst — Bright Logistics, Oakland    Sep 2019 – Feb 2022\n\
+• Designed a route model in Python that reduced fuel spend by $180K per year\n\
+• Automated 22 Excel reports into one warehouse model, which saved 60 hours each month\n\
+• Partnered with operations to define 15 delivery KPIs and lifted on-time delivery from 81% to 94%\n\
+• Authored a data dictionary used by 30 staff across two sites and reduced query errors by 35%\n\
+• Resolved a billing gap of $35K by reconciling 8 vendor accounts against 90 days of invoices\n\
+• Validated a weekly SQL check that caught 3,400 duplicate records before month-end close\n\n\
+Junior Data Analyst — Bright Logistics, Oakland    Jul 2017 – Aug 2019\n\
+• Built nine Tableau dashboards that replaced weekly slide decks for the regional team\n\
+• Standardized 500,000 shipment records with SQL scripts and raised data accuracy to 99.2%\n\
+• Supported a warehouse migration that moved 12 reports without a single day of downtime\n\
+• Produced the monthly service report for six managers and shortened its cycle from four days to one\n\
+• Delivered 6 ad hoc analyses per month for the regional director and cut the queue from 5 days to 2\n\
+• Created a supplier scorecard that flagged 9 late vendors and raised on-time receipts by 15%\n\n\
+PROJECTS\n\
+• Engineered a demand model on 300,000 orders that reached 0.94 AUC and cut overstock by 11%\n\
+• Published a delivery study that leadership used to remove two late routes and save $60K\n\
+• Analyzed 12,000 accounts in a churn pilot that found three at-risk groups worth $310K\n\
+• Secured $18K in tooling budget by showing a 40% drop in manual reporting time\n\n\
+SKILLS\n\
+Python, SQL, Power BI, Tableau, dbt, Airflow, Snowflake, Excel, Git, pandas, forecasting\n\n\
+EDUCATION\n\
+B.S., Statistics — University of California, Davis    2017\n\n\
+CERTIFICATIONS\n\
+Google Advanced Data Analytics — Google, 2023\n";
+
+#[test]
+fn a_senior_resume_with_progression_can_still_reach_ideal() {
+    let r = score_resume(SENIOR, "", DocMeta::default());
+
+    assert_eq!(r.summary.level, "senior", "the fixture is not a senior resume");
+    assert!(
+        r.summary.years_experience >= 8,
+        "the fixture has too little work history: {} years",
+        r.summary.years_experience
+    );
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("Score cap")),
+        "a senior resume with real progression must not be capped: {:?}",
+        r.warnings
+    );
+
+    let not_full: Vec<String> = r
+        .categories
+        .iter()
+        .flat_map(|c| &c.checks)
+        .filter(|k| k.score < 10.0)
+        .map(|k| format!("{} {:.1}/10 — {}", k.id, k.score, k.detail))
+        .collect();
+    assert!(
+        r.score >= 95,
+        "a strong senior resume must reach 95, got {} ({})\n{}",
+        r.score,
+        r.grade,
+        not_full.join("\n")
+    );
+    assert_eq!(r.grade, "Ideal");
+}
+
 #[test]
 fn a_duty_list_scores_low() {
     let s = score(DUTY);
