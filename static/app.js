@@ -203,8 +203,9 @@ function fmtPts(k) {
 
 function gradeColor(grade) {
   const g = (grade || "").toLowerCase();
-  if (g.includes("ideal") || g.includes("good")) return "var(--ledger)";
-  if (g.includes("solid") || g.includes("start")) return "var(--ochre)";
+  if (g.includes("needs") || g.includes("rebuild")) return "var(--proof)";
+  if (g.includes("start")) return "var(--ochre)";
+  if (g.includes("ideal") || g.includes("strong") || g.includes("good")) return "var(--ledger)";
   return "var(--proof)";
 }
 
@@ -214,8 +215,9 @@ function render(data) {
   $("score-grade").textContent = data.grade;
   $("score-grade").style.color = gradeColor(data.grade);
   $("score-headline").textContent =
-    data.score >= 90 ? "Your resume is interview-ready 🎉"
-    : data.score >= 75 ? "Strong resume — a few targeted fixes"
+    data.score >= 95 ? "Your resume is interview-ready 🎉"
+    : data.score >= 88 ? "Strong resume — a few targeted fixes"
+    : data.score >= 75 ? "Good base — fix the weakest checks next"
     : "Here's exactly what to fix";
   // The facts strip already carries the counts; the note is for warnings only.
   $("score-note").textContent = (data.warnings && data.warnings.length) ? data.warnings.join(" ") : "";
@@ -607,7 +609,7 @@ const SAMPLE_RESUME = `PRIYA SHARMA
 priya.sharma@example.com | +91 98765 43210 | Bengaluru, India | linkedin.com/in/priyasharma
 
 SUMMARY
-Data analyst with three years of experience building dashboards, automating reports and turning messy data into decisions for retail teams.
+Data analyst with three years of experience building dashboards, automating reports and turning messy retail data into decisions. Comfortable owning a reporting stack end to end, from SQL models to the executive view.
 
 EXPERIENCE
 Data Analyst — Northwind Retail    Jan 2024 – Present
@@ -615,16 +617,21 @@ Data Analyst — Northwind Retail    Jan 2024 – Present
 • Automated a Python pipeline that cleaned 500,000 transaction records each night with 99.5% accuracy
 • Partnered with three department heads to define 12 KPIs, which lifted forecast accuracy by 18%
 • Trained four analysts on SQL best practices and reduced recurring query errors by 40%
+• Analysed customer churn across 45,000 accounts and found two segments worth $220K in retained revenue
+• Wrote the team reporting handbook, now used by 15 staff across two offices
 
 Junior Analyst — Bright Logistics    Jun 2022 – Dec 2023
 • Migrated 14 legacy Excel reports into one Power BI model and saved 20 hours of manual work each month
 • Designed a SQL data quality check that caught 3,200 duplicate records before month-end close
+• Coordinated with finance to reconcile 8 vendor accounts and closed a $35K billing gap
+• Documented the delivery dashboard for the operations team and cut ad-hoc requests by 30%
 
 PROJECTS
 • Engineered a fraud detection model on 200,000 transactions that reached 96% accuracy and 0.97 AUC
+• Published a Tableau story on delivery delays that leadership used to cut late shipments by 12%
 
 SKILLS
-Python, SQL, Power BI, Tableau, Excel, Pandas, Scikit-learn, Git
+Python, SQL, Power BI, Tableau, Excel, Pandas, NumPy, Scikit-learn, Git
 
 EDUCATION
 B.Tech, Data Science — Narasaraopeta Engineering College    2022`;

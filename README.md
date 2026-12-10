@@ -25,9 +25,28 @@ follows that model:
 - group scores (Impact, Job match, ATS, Brevity & style, Competency) use the same
   0–10 scale and the same weighting.
 
-The published guide marks **85+ as good and 90+ as ideal**; the report uses the
-same bands. Without a job description the job-match checks are simply absent and
-the remaining checks re-normalise on their own.
+### Grades
+
+| Score | Grade | Meaning |
+|---|---|---|
+| 95–100 | Ideal | interview-ready |
+| 88–94 | Strong | a few targeted fixes |
+| 80–87 | Good | sound, one weak area |
+| 65–79 | Good start | real gaps to close |
+| 40–64 | Needs work | several basics missing |
+| under 40 | Rebuild needed | start again from the structure |
+
+**The score is capped by the evidence.** A cap stops a clean file from getting a
+high grade it did not earn:
+
+- early career (junior level, under two years of work) — the score stops at 89;
+- a critical check under 7/10 (`quantified`, `recent-metrics`, `action-how`,
+  `progression`, `length`, `contact`, `headings`) — the score stops at 89;
+- a critical check under 5/10 — the score stops at 79.
+
+The report shows the cap and the check that caused it in the warning line.
+Without a job description the job-match checks are simply absent and the
+remaining checks re-normalise on their own.
 
 ### The checks
 
@@ -137,7 +156,8 @@ static/        drag-and-drop frontend, scanning animation, score report
 - `tests/parse.rs` — wrapped bullets join, bullets group under their role,
   headings are found, a role header needs a date, the PDF fixture parses.
 - `tests/score.rs` — the score is deterministic; adding a metric never lowers
-  impact; a duty list scores under 60; a strong fixture reaches 85+; a required
+  impact; a duty list scores under 60; a strong fixture reaches 85+; an intern
+  resume stays under 90 with the cap explained; a required
   job skill raises the score; every group and check stays on the 0–10 scale.
 
 `test-resume.txt`, `test-resume.pdf`, `test-resume.docx` and `test-job.txt` are

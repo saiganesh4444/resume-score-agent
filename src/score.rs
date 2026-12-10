@@ -333,45 +333,47 @@ fn binary(id: &'static str, label: &str, detail: String, passed: bool, max: u32)
 /// Resume Worded weights checks by importance rather than averaging them.
 const CHECK_WEIGHTS: &[(&str, u32)] = &[
     // Impact — the checks a recruiter reads first.
-    ("quantified", 5),
-    ("recent-metrics", 5),
-    ("action-how", 5),
-    ("verb-start", 4),
+    ("quantified", 6),
+    ("recent-metrics", 6),
+    ("action-how", 6),
+    ("verb-start", 5),
     ("weak-phrases", 4),
     ("verb-repetition", 2),
     ("repeated-words", 2),
     // Brevity and style.
-    ("length", 3),
+    ("length", 5),
     ("bullet-length", 3),
-    ("bullets-per-role", 2),
+    ("bullets-per-role", 3),
     ("total-bullets", 2),
-    ("summary", 3),
+    ("summary", 2),
     ("pronouns", 2),
     ("buzzwords", 3),
     ("filler", 2),
     ("spelling", 3),
     ("spelling-style", 2),
-    ("tense", 2),
+    ("tense", 3),
     ("passive-voice", 2),
     ("punctuation", 1),
-    // ATS readability.
+    // ATS readability. Format checks are cheap to pass, so they count less than
+    // contact and headings; otherwise a clean DOCX would get free points.
     ("contact", 5),
     ("headings", 5),
     ("layout", 4),
-    ("hidden-text", 4),
-    ("file-format", 4),
-    ("section-order", 2),
+    ("hidden-text", 2),
+    ("file-format", 2),
+    ("section-order", 3),
     ("date-formats", 2),
-    ("personal-details", 2),
-    ("special-chars", 2),
-    ("header-footer", 2),
-    // Competency and progression.
-    ("leadership", 3),
-    ("teamwork", 3),
-    ("analytical", 3),
-    ("communication", 3),
-    ("initiative", 3),
-    ("progression", 2),
+    ("personal-details", 1),
+    ("special-chars", 1),
+    ("header-footer", 1),
+    // Competency and progression. Keyword presence is a weak signal, so it
+    // counts less than a real growing timeline.
+    ("leadership", 2),
+    ("teamwork", 1),
+    ("analytical", 2),
+    ("communication", 1),
+    ("initiative", 2),
+    ("progression", 6),
     ("gaps", 2),
     // Job match — required skills dominate.
     ("must-have-skills", 5),
@@ -436,14 +438,92 @@ fn category(key: &'static str, label: &'static str, weight: u32, mut checks: Vec
     Category { key, label, weight, score, checks }
 }
 
+/// Grade bands. "Ideal" is a high bar: a resume with a weak core check or an
+/// early-career timeline is capped below it (see `apply_cap`).
 fn grade_label(score: u32) -> &'static str {
     match score {
-        90..=100 => "Ideal",
-        85..=89 => "Good",
-        80..=84 => "Solid",
+        95..=100 => "Ideal",
+        88..=94 => "Strong",
+        80..=87 => "Good",
         65..=79 => "Good start",
         40..=64 => "Needs work",
         _ => "Rebuild needed",
+    }
+}
+
+/// A high grade needs good evidence, not only clean formatting. When one of
+/// these checks is weak, the total is capped: a resume with a duty-only career
+/// history must not read as interview-ready because the file parses well.
+const CRITICAL_CHECKS: &[&str] = &[
+    "quantified",
+    "recent-metrics",
+    "action-how",
+    "progression",
+    "length",
+    "contact",
+    "headings",
+];
+
+const CAP_NOTE: &str = "Score cap: ";
+
+/// Cut the score to the band its evidence supports, and say why.
+fn apply_cap(resp: &mut ScoreResponse) {
+    let level = resp.summary.level.clone();
+    let years = resp.summary.years_experience;
+    let mut cap = 100u32;
+    let mut reason: Option<String> = None;
+
+    // An early-career resume with under two years of work cannot be
+    // "interview-ready": it has too little evidence for that claim.
+    if level == "junior" && years < 2 {
+        cap = 89;
+        reason = Some(
+            "early career (under two years of work) — the score stops at 89 until the \
+             resume shows a longer, growing timeline"
+                .to_string(),
+        );
+    }
+
+    for category in &resp.categories {
+        for check in &category.checks {
+            if !CRITICAL_CHECKS.contains(&check.id) {
+                continue;
+            }
+            let s10 = if check.max == 0 {
+                0.0
+            } else {
+                check.earned / check.max as f64 * 10.0
+            };
+            let (limit, why) = if s10 < 5.0 {
+                (
+                    79,
+                    format!(
+                        "{} is {:.1}/10 — fix it before the score can pass 79",
+                        check.label, s10
+                    ),
+                )
+            } else if s10 < 7.0 {
+                (
+                    89,
+                    format!("{} is {:.1}/10 — it keeps the score under 90", check.label, s10),
+                )
+            } else {
+                continue;
+            };
+            if limit < cap {
+                cap = limit;
+                reason = Some(why);
+            }
+        }
+    }
+
+    if resp.score > cap {
+        resp.score = cap;
+        resp.grade = grade_label(cap).to_string();
+    }
+    resp.warnings.retain(|w| !w.starts_with(CAP_NOTE));
+    if let Some(why) = reason {
+        resp.warnings.push(format!("{CAP_NOTE}{why}."));
     }
 }
 
@@ -928,30 +1008,60 @@ fn check_progression(text: &str, lines: &[String], roles: &[Vec<String>]) -> Che
         .iter()
         .filter(|l| is_role_header(l) && !is_education_line(l))
         .count();
-    let promotion = lower.contains("promoted") || lower.contains("promotion")
+    let mut promotion = lower.contains("promoted") || lower.contains("promotion")
         || lower.contains("grew into") || lower.contains("advanced to");
     let scope = lower.contains("grew from") || lower.contains("expanded")
         || lower.contains("scaled from") || lower.contains("increased scope");
     let multi_role = roles.len() >= 2;
 
+    // A title ladder is a real promotion signal: the oldest dated role carries
+    // an entry-level word and the newest one does not.
+    let headers: Vec<&String> = lines
+        .iter()
+        .filter(|l| is_role_header(l) && !is_education_line(l))
+        .collect();
+    let entry_level = |s: &str| {
+        ["intern", "junior", "trainee", "associate", "assistant", "apprentice"]
+            .iter()
+            .any(|w| s.contains(w))
+    };
+    let ladder = headers.len() >= 2
+        && entry_level(&headers[headers.len() - 1].to_lowercase())
+        && !entry_level(&headers[0].to_lowercase());
+    if ladder {
+        promotion = true;
+    }
+
     let mut score = 0.0;
     let mut notes = Vec::new();
     if multi_role || dated_roles >= 2 {
-        score += 0.4;
+        // A dated, multi-role timeline is the base. It is not enough for full
+        // marks: the timeline has to show growth as well.
+        score += 0.6;
         notes.push(format!("{dated_roles} dated role(s) detected"));
+    } else if dated_roles == 1 {
+        score += 0.3;
+        notes.push("one dated role — add the full timeline".into());
     } else {
-        notes.push("single role — add the full timeline".into());
+        notes.push("no dated roles — add start and end dates".into());
+    }
+    if dated_roles >= 3 {
+        score += 0.1;
     }
     if promotion {
-        score += 0.3;
-        notes.push("promotion signal found".into());
+        score += 0.2;
+        notes.push(if ladder {
+            "title moved up from an entry-level role".into()
+        } else {
+            "promotion signal found".into()
+        });
     }
     if scope {
-        score += 0.3;
+        score += 0.1;
         notes.push("growing scope found".into());
     }
     if !promotion && !scope {
-        notes.push("add a promotion or growing-scope signal".into());
+        notes.push("add a growing-scope signal (wider ownership, harder projects)".into());
     }
     graded("progression", "Progression", notes.join(" · "), score, 6)
 }
@@ -2416,7 +2526,7 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         j
     });
 
-    ScoreResponse {
+    let mut response = ScoreResponse {
         score,
         grade: grade_label(score).to_string(),
         summary: Summary {
@@ -2439,7 +2549,9 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         ai_impact: None,
         agent_available: crate::agent::agent_configured(),
         agent_note: None,
-    }
+    };
+    apply_cap(&mut response);
+    response
 }
 
 /// Recompute every group score and the overall score after a check was added.
@@ -2457,6 +2569,7 @@ fn recompute(resp: &mut ScoreResponse) {
     }
     resp.score = overall_score(&resp.categories).round() as u32;
     resp.grade = grade_label(resp.score).to_string();
+    apply_cap(resp);
     resp.summary.checks_total = resp.categories.iter().map(|c| c.checks.len()).sum();
     resp.summary.checks_passed = resp
         .categories

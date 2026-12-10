@@ -84,6 +84,46 @@ fn a_metric_never_lowers_impact() {
     );
 }
 
+const INTERN: &str = "SAI GANESH\nsai@example.com | +91 98765 43210 | Hyderabad, India\n\n\
+SUMMARY\nB.Tech Data Science graduate with hands-on experience in Python, SQL and Power BI.\n\n\
+EXPERIENCE\nAgentic AI Intern — Datavalley    Nov 2025 – Mar 2026\n\
+• Built three AI workflows that cut manual ticket handling by 40%\n\
+• Processed 500+ queries per session with 98% accuracy\n\
+Full Stack Intern — SkillDzire    May 2025 – Jun 2025\n\
+• Developed two React screens that reduced form errors by 15%\n\
+• Wrote SQL queries that cleaned 20,000 records for the dashboard\n\n\
+PROJECTS\nFraud detection model on 200,000 transactions with 96% accuracy\n\n\
+SKILLS\nPython, SQL, Power BI, React\n\n\
+EDUCATION\nB.Tech, Data Science — College    2026\n";
+
+#[test]
+fn a_title_move_up_counts_as_progression() {
+    let r = score_resume(STRONG, "", DocMeta::default());
+    let p = r
+        .categories
+        .iter()
+        .flat_map(|c| &c.checks)
+        .find(|k| k.id == "progression")
+        .expect("progression check");
+    assert!(p.score >= 8.0, "junior to analyst did not count: {}", p.score);
+}
+
+#[test]
+fn an_intern_resume_is_not_interview_ready() {
+    let r = score_resume(INTERN, "", DocMeta::default());
+    assert!(
+        r.score < 90,
+        "an intern resume must stay under 90, got {} ({})",
+        r.score,
+        r.grade
+    );
+    assert_ne!(r.grade, "Ideal", "an intern resume must not read as Ideal");
+    assert!(
+        r.warnings.iter().any(|w| w.contains("Score cap")),
+        "the cap must be explained in the report"
+    );
+}
+
 #[test]
 fn a_duty_list_scores_low() {
     let s = score(DUTY);
