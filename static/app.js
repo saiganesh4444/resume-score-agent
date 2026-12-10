@@ -27,6 +27,9 @@ function showSection(id) {
     const el = $(s);
     if (el) el.hidden = s !== id;
   });
+  // The landing hero belongs to the upload screen only.
+  const hero = $("home");
+  if (hero) hero.hidden = id !== "drop";
   if (id === "results") {
     window.scrollTo({ top: 0, behavior: "smooth" });
   } else if (id === "drop") {
@@ -99,7 +102,7 @@ function toast(msg, kind = "ok") {
   const t = $("toast");
   t.textContent = msg;
   t.className = "toast show";
-  if (kind === "bad") t.style.background = "#ef4444";
+  if (kind === "bad") t.style.background = "var(--proof)";
   else t.style.background = "";
   setTimeout(() => { t.classList.remove("show"); }, 3000);
 }
@@ -195,10 +198,9 @@ function fmtPts(k) {
 
 function gradeColor(grade) {
   const g = (grade || "").toLowerCase();
-  if (g.includes("ideal") || g.includes("good")) return "var(--ok)";
-  if (g.includes("solid")) return "var(--accent)";
-  if (g.includes("start")) return "var(--fix)";
-  return "var(--bad)";
+  if (g.includes("ideal") || g.includes("good")) return "var(--ledger)";
+  if (g.includes("solid") || g.includes("start")) return "var(--ochre)";
+  return "var(--proof)";
 }
 
 function render(data) {
@@ -210,32 +212,28 @@ function render(data) {
     data.score >= 90 ? "Your resume is interview-ready 🎉"
     : data.score >= 75 ? "Strong resume — a few targeted fixes"
     : "Here's exactly what to fix";
-  $("score-note").textContent =
-    `${data.summary.checks_passed} of ${data.summary.checks_total} checks passed.` +
-    (data.agent_note ? ` — ${data.agent_note}` : "");
+  // The facts strip already carries the counts; the note is for warnings only.
+  $("score-note").textContent = (data.warnings && data.warnings.length) ? data.warnings.join(" ") : "";
 
-  const circumference = 2 * Math.PI * 86;
-  const ring = $("ring-fg");
-  ring.style.strokeDasharray = circumference;
-  ring.style.strokeDashoffset = circumference;
-  ring.style.stroke = data.score >= 75 ? "var(--ok)" : data.score >= 50 ? "var(--fix)" : "var(--bad)";
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    ring.style.strokeDashoffset = circumference * (1 - data.score / 100);
-  }));
+  // The score sits on a printed ruler, not in a progress ring.
+  const needle = $("score-needle");
+  if (needle) {
+    needle.style.left = "0%";
+    requestAnimationFrame(() => {
+      needle.style.left = `calc(${data.score}% - 1px)`;
+    });
+  }
   animateNumber($("score-value"), 0, data.score, 1200);
 
   $("chip-passed").textContent = `${data.summary.checks_passed}/${data.summary.checks_total} checks passed`;
-  $("chip-mode").textContent = data.summary.mode === "job" ? "🎯 Job-matched score" : "📄 Resume-only score";
+  $("chip-mode").textContent = data.summary.mode === "job" ? "Matched to a job" : "Scored on its own";
   $("chip-lines").textContent = `${data.summary.strong_lines} strong · ${data.summary.fix_lines} to fix`;
   $("chip-words").textContent = `${data.summary.word_count} words · ${data.summary.bullet_count} bullets`;
   const chipAgent = $("chip-agent");
   chipAgent.hidden = !data.agent_available && !data.agent_note && data.ai_impact == null;
-  if (data.ai_impact != null) chipAgent.textContent = `🤖 AI impact ${Number(data.ai_impact).toFixed(1)}/10`;
-  else if (data.agent_available) chipAgent.textContent = "🤖 rules only · AI judge off";
-  else if (data.agent_note) chipAgent.textContent = "🤖 local rewrite agent";
-  if (data.warnings && data.warnings.length) {
-    $("score-note").textContent += ` · ${data.warnings.join(" · ")}`;
-  }
+  if (data.ai_impact != null) chipAgent.textContent = `AI impact ${Number(data.ai_impact).toFixed(1)}/10`;
+  else if (data.agent_available) chipAgent.textContent = "Rules only — AI read is off";
+  else if (data.agent_note) chipAgent.textContent = "Local rewrites";
 
   renderProgress(data.score);
 
@@ -299,7 +297,7 @@ function renderLines(lines) {
       : "";
     return `
     <div class="line-item ${l.status}" id="line-${idx}" data-idx="${idx}">
-      <div class="line-text">${l.status === "strong" ? "✓" : "⚑"} ${esc(l.text)}</div>
+      <div class="line-text"><span class="mark ${l.status}">${l.status === "strong" ? "+" : "!"}</span>${esc(l.text)}</div>
       <div class="line-reason">${esc(l.reason)}</div>
       ${body}
     </div>`;
@@ -380,14 +378,14 @@ function openModal(title, body, pts) {
   bodyEl.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:14px">
       <div>
-        <div style="font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)">Check detail</div>
-        <div style="font-size:17px;font-weight:700;color:var(--ink)">${esc(title)}</div>
-        <div style="font-size:13px;color:var(--accent);font-weight:700;margin-top:4px">${pts}</div>
+        <div style="font-size:12px;color:var(--muted)">Check detail</div>
+        <div style="font-family:var(--serif);font-size:21px;color:var(--ink)">${esc(title)}</div>
+        <div style="font-size:14px;color:var(--ink-soft);margin-top:4px">${pts}</div>
       </div>
       <button class="modal-close" id="modal-close2" aria-label="Close">✕</button>
     </div>
-    <div style="font-size:14px;color:#4b5563;line-height:1.7">${body}</div>
-    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)">
+    <div style="font-size:14px;color:var(--ink-soft);line-height:1.7">${body}</div>
+    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--rule);font-size:13px;color:var(--muted)">
       Click any other check row to view its detail, or press Esc to close.
     </div>
   `;
@@ -498,7 +496,7 @@ $("again-btn").addEventListener("click", () => {
   $("job-desc").value = "";
   setMode("regular");
   $("dz-main").textContent = "Drag & drop your resume here";
-  $("dz-sub").innerHTML = 'or <u id="browse">browse files</u>';
+  $("dz-sub").innerHTML = 'PDF, DOCX or TXT up to 5 MB — or <u id="browse">browse</u>';
   $("browse").addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
   currentData = null;
   showSection("drop");
@@ -591,6 +589,15 @@ document.addEventListener("keydown", (e) => {
 initFilters();
 initLineFilters();
 renderReferenceGrid();
+
+const navToggle = $("nav-toggle");
+if (navToggle) {
+  navToggle.addEventListener("click", () => {
+    const links = $("nav-links");
+    const open = links.classList.toggle("open");
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+}
 
 // highlight nav on scroll
 const observer = new IntersectionObserver((entries) => {
