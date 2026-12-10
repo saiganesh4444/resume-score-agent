@@ -20,7 +20,7 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // ---------------------------------------------------------------- models
 
@@ -98,11 +98,21 @@ pub struct DocMeta {
     pub format: &'static str, // "pdf" | "docx" | "txt"
     pub has_tables: bool,
     pub has_images: bool,
+    /// DOCX text boxes: their text can be skipped or reordered by an ATS.
+    pub has_text_boxes: bool,
+    /// DOCX only: contact details found in word/header*.xml or word/footer*.xml.
+    pub header_footer_contact: bool,
 }
 
 impl Default for DocMeta {
     fn default() -> Self {
-        DocMeta { format: "txt", has_tables: false, has_images: false }
+        DocMeta {
+            format: "txt",
+            has_tables: false,
+            has_images: false,
+            has_text_boxes: false,
+            header_footer_contact: false,
+        }
     }
 }
 
@@ -125,6 +135,28 @@ static UNNECESSARY_RE: Lazy<Regex> = Lazy::new(|| {
 });
 static BULLET_MARKER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*[•·▪●‣*\-–—]\s+").unwrap());
 static YEARS_REQ_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(\d{1,2})\s*\+?\s*(?:-|to|–)?\s*(\d{1,2})?\s*years?").unwrap());
+
+// Resume Worded-style consistency checks.
+static NUMERIC_DATE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b\d{1,2}/\d{2,4}\b").unwrap());
+static MONTH_YEAR_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}\b").unwrap()
+});
+static YEAR_RANGE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(19|20)\d{2}\s*[–—-]\s*((19|20)\d{2}|present|now|current)\b").unwrap()
+});
+static PASSIVE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:was|were|been|being|is|are|am|be)\s+(?:\w+ed|\w+en|built|made|done|given|taken|written|shown|held|sent|found|kept|left|set)\b").unwrap()
+});
+static SPECIAL_CHAR_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200B}-\u{200D}\u{2060}]").unwrap()
+});
+static PERSONAL_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(date of birth|dob|marital status|married|divorced|nationality|citizenship|religion|ethnicity)\b|\b(gender|race|sex)\s*[:：]").unwrap()
+});
+static AGE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bage\s*[:：]?\s*\d{1,2}\b").unwrap());
+static STREET_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b\d{1,5}\s+[A-Za-z0-9.\s]{3,40}\b(street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|lane|ln\.?|drive|dr\.?|court|ct\.?)\b").unwrap()
+});
 
 // ---------------------------------------------------------------- vocab
 
@@ -190,6 +222,45 @@ const ANALYTICAL_SIGNALS: &[&str] = &[
     "analyzed", "analysis", "data", "metric", "dashboard", "sql", "modeled", "insights",
     "reporting", "kpi", "quantified", "forecast", "experiment", "a/b",
 ];
+const COMMUNICATION_SIGNALS: &[&str] = &[
+    "communicated", "communication", "presented", "presentation", "documented", "documentation",
+    "wrote", "written", "published", "briefed", "facilitated", "trained", "reported",
+    "stakeholder", "cross-functional", "liaised", "translated", "storytelling",
+];
+const INITIATIVE_SIGNALS: &[&str] = &[
+    "initiated", "proposed", "founded", "established", "launched", "spearheaded", "independently",
+    "proactively", "drove", "owned", "created", "introduced", "pioneered", "self-started",
+    "led", "built", "managed", "grew", "shipped", "delivered", "improved", "reduced", "designed",
+];
+
+/// Passive constructions that are achievements or stative and should not be
+/// penalized ("was promoted", "is based in").
+const PASSIVE_ALLOW: &[&str] = &[
+    "was promoted", "were promoted", "was recognized", "was recognised", "was awarded",
+    "was selected", "was hired", "was appointed", "was named", "is based", "was based",
+    "are based", "is located", "was located", "is committed", "is dedicated", "is focused",
+    "is experienced", "is skilled", "is responsible", "is eligible", "is required",
+];
+
+/// Words that repeat legitimately on a resume and should not count as
+/// careless repetition.
+const REPEAT_STOP: &[&str] = &[
+    "experience", "management", "manager", "team", "teams", "business", "company", "client",
+    "clients", "project", "projects", "product", "products", "work", "working", "role",
+    "year", "years", "month", "months", "week", "weeks", "day", "days", "using", "across",
+    "including", "within", "responsible", "results", "skills", "education", "professional",
+    "development", "support", "services", "solutions", "strong", "excellent", "successful",
+    "delivered", "deliver", "helped", "help", "various", "multiple", "several",
+];
+
+/// US/UK spelling pairs: mixing both styles looks careless to a recruiter.
+const SPELLING_PAIRS: &[(&str, &str)] = &[
+    ("organize", "organise"), ("optimize", "optimise"), ("analyze", "analyse"),
+    ("behavior", "behaviour"), ("center", "centre"), ("color", "colour"),
+    ("favor", "favour"), ("license", "licence"), ("defense", "defence"),
+    ("fulfill", "fulfil"), ("modeling", "modelling"), ("canceled", "cancelled"),
+    ("traveling", "travelling"), ("program", "programme"),
+];
 
 /// Common resume misspellings — a compact dictionary check without a 10 MB word list.
 const MISSPELLINGS: &[(&str, &str)] = &[
@@ -249,10 +320,11 @@ fn category(key: &'static str, label: &'static str, weight: u32, checks: Vec<Che
 
 fn grade_label(score: u32) -> &'static str {
     match score {
-        90..=100 => "Interview-ready",
-        75..=89 => "Strong",
-        60..=74 => "Good start",
-        40..=59 => "Needs work",
+        90..=100 => "Ideal",
+        85..=89 => "Good",
+        80..=84 => "Solid",
+        65..=79 => "Good start",
+        40..=64 => "Needs work",
         _ => "Rebuild needed",
     }
 }
@@ -289,10 +361,6 @@ fn is_past(word: &str) -> bool {
 
 fn is_present(word: &str) -> bool {
     PRESENT_VERBS.contains(&word) || (word.ends_with('s') && !word.ends_with("ss") && word.len() > 3)
-}
-
-fn count_hits(hay: &str, needles: &[&str]) -> usize {
-    needles.iter().filter(|n| hay.contains(**n)).count()
 }
 
 fn first_hit(hay: &str, needles: &[&str]) -> Option<String> {
@@ -338,12 +406,43 @@ fn extract_bullets(lines: &[String]) -> Vec<String> {
             let chars = l.chars().count();
             chars >= 45
                 && !header_re.is_match(l)
-                && !DATE_RANGE_RE.is_match(l)
+                && !is_role_header(l)
+                && !is_education_line(l)
                 && !LINKEDIN_RE.is_match(l)
                 && !EMAIL_RE.is_match(l)
                 && !UNNECESSARY_RE.is_match(l)
         })
         .collect()
+}
+
+/// A role header is a line with a date range (month-year, numeric or year-only)
+/// or a pipe-separated title/company/date line.
+fn is_role_header(line: &str) -> bool {
+    DATE_RANGE_RE.is_match(line)
+        || YEAR_RANGE_RE.is_match(line)
+        || (line.contains('|') && YEAR_RE.is_match(line))
+        || (NUMERIC_DATE_RE.is_match(line)
+            && (line.contains('-') || line.contains('–') || line.contains('—')))
+}
+
+/// Education lines can carry a date range too; they are not employment roles.
+fn is_education_line(line: &str) -> bool {
+    let l = line.to_lowercase();
+    l.contains("education")
+        || l.contains("bachelor")
+        || l.contains("master")
+        || l.contains("university")
+        || l.contains("college")
+        || l.contains("degree")
+        || l.contains("b.s")
+        || l.contains("b.a")
+        || l.contains("m.s")
+        || l.contains("mba")
+        || l.contains("ph.d")
+        || l.contains("phd")
+        || l.contains("gpa")
+        || l.contains("graduated")
+        || l.contains("school")
 }
 
 /// Group bullets under their role (a role starts at a date-range line).
@@ -352,7 +451,7 @@ fn role_bullet_groups(lines: &[String]) -> Vec<Vec<String>> {
     let mut current: Option<Vec<String>> = None;
 
     for l in lines {
-        let role_header = DATE_RANGE_RE.is_match(l) || (l.contains('|') && YEAR_RE.is_match(l));
+        let role_header = is_role_header(l) && !is_education_line(l);
         if role_header {
             if let Some(g) = current.take() {
                 if !g.is_empty() {
@@ -482,7 +581,7 @@ fn check_weak_phrases(bullets: &[String]) -> Check {
         .enumerate()
         .filter_map(|(i, b)| first_hit(&b.to_lowercase(), WEAK_PHRASES).map(|p| (i, p)))
         .collect();
-    let ratio = 1.0 - hits.len() as f64 * 0.25;
+    let ratio = 1.0 - hits.len() as f64 / bullets.len().max(1) as f64 * 0.8;
     let detail = match hits.first() {
         None => "no duty-style phrasing — achievements, not responsibilities".to_string(),
         Some((_, p)) => format!(
@@ -547,6 +646,79 @@ fn check_verb_repetition(bullets: &[String]) -> Check {
     graded("verb-repetition", "Verb repetition", detail, 1.0 - extra as f64 * 0.2, 4)
 }
 
+/// Metric coverage in the most recent role — the first bullets a recruiter reads.
+fn check_recent_metrics(roles: &[Vec<String>], bullets: &[String]) -> Check {
+    let recent: Vec<&String> = if let Some(first) = roles.first() {
+        first.iter().collect()
+    } else {
+        bullets.iter().take(3).collect()
+    };
+    if recent.is_empty() {
+        return graded(
+            "recent-metrics",
+            "Metrics in recent role",
+            "no bullets found".into(),
+            0.0,
+            6,
+        );
+    }
+    let with_metric = recent
+        .iter()
+        .filter(|b| METRIC_RE.is_match(&b.to_lowercase()))
+        .count();
+    let pct = with_metric as f64 * 100.0 / recent.len() as f64;
+    graded(
+        "recent-metrics",
+        "Metrics in recent role",
+        format!(
+            "{with_metric}/{} bullets in the most recent role quantify a result ({pct:.0}%)",
+            recent.len()
+        ),
+        pct / 60.0,
+        6,
+    )
+}
+
+/// Repeated content words (Resume Worded's "repeated wording" check).
+fn check_repeated_words(bullets: &[String]) -> Check {
+    if bullets.is_empty() {
+        return graded(
+            "repeated-words",
+            "Repeated wording",
+            "no bullets found".into(),
+            0.0,
+            4,
+        );
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for b in bullets {
+        for w in b.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+            if w.len() >= 4
+                && !STOPWORDS.contains(&w)
+                && !SKILL_VOCAB.contains(&w)
+                && !REPEAT_STOP.contains(&w)
+            {
+                *counts.entry(w.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    let (word, count) = counts
+        .into_iter()
+        .max_by_key(|(_, c)| *c)
+        .unwrap_or_default();
+    let ratio = if count <= 4 {
+        1.0
+    } else {
+        1.0 - (count - 4) as f64 * 0.2
+    };
+    let detail = if count <= 4 {
+        "no content word repeated excessively".to_string()
+    } else {
+        format!("'{word}' appears {count} times — vary the wording")
+    };
+    graded("repeated-words", "Repeated wording", detail, ratio, 4)
+}
+
 // ==================================================== COMPETENCY & PROGRESSION
 
 fn check_competency(id_label: (&'static str, &str), signals: &[&str], hay: &str, max: u32, target: usize) -> Check {
@@ -571,12 +743,26 @@ fn check_analytical(body: &str) -> Check {
     check_competency(("analytical", "Analytical evidence"), ANALYTICAL_SIGNALS, body, 3, 3)
 }
 
+fn check_communication(body: &str) -> Check {
+    check_competency(
+        ("communication", "Communication evidence"),
+        COMMUNICATION_SIGNALS,
+        body,
+        3,
+        2,
+    )
+}
+
+fn check_initiative(body: &str) -> Check {
+    check_competency(("initiative", "Initiative & ownership"), INITIATIVE_SIGNALS, body, 3, 2)
+}
+
 /// Progression: promotions, growing scope, a clear timeline.
 fn check_progression(text: &str, lines: &[String], roles: &[Vec<String>]) -> Check {
     let lower = text.to_lowercase();
     let dated_roles = lines
         .iter()
-        .filter(|l| DATE_RANGE_RE.is_match(l) || (l.contains('|') && YEAR_RE.is_match(l)))
+        .filter(|l| is_role_header(l) && !is_education_line(l))
         .count();
     let promotion = lower.contains("promoted") || lower.contains("promotion")
         || lower.contains("grew into") || lower.contains("advanced to");
@@ -606,17 +792,102 @@ fn check_progression(text: &str, lines: &[String], roles: &[Vec<String>]) -> Che
     graded("progression", "Progression", notes.join(" · "), score, 6)
 }
 
+/// Dated role ranges, ignoring education lines. Used by the gap check.
+fn role_year_ranges(lines: &[String]) -> Vec<(i32, i32)> {
+    let mut ranges: Vec<(i32, i32)> = Vec::new();
+    for l in lines {
+        let lower = l.to_lowercase();
+        if is_education_line(l) {
+            continue;
+        }
+        if !is_role_header(l) {
+            continue;
+        }
+        let years: Vec<i32> = YEAR_RE
+            .find_iter(l)
+            .filter_map(|m| m.as_str().parse().ok())
+            .collect();
+        let Some(start) = years.first().copied() else {
+            continue;
+        };
+        let end = if lower.contains("present") || lower.contains("current") {
+            2026
+        } else {
+            years.last().copied().unwrap_or(start)
+        };
+        if start <= end && (1980..=2026).contains(&start) {
+            ranges.push((start, end));
+        }
+    }
+    ranges.sort_by_key(|(start, _)| *start);
+    ranges
+}
+
+/// Unexplained employment gaps: more than one year between dated roles.
+fn check_gaps(lines: &[String]) -> Check {
+    let ranges = role_year_ranges(lines);
+    if ranges.len() < 2 {
+        return graded(
+            "gaps",
+            "No unexplained gaps",
+            "not enough dated roles to check for gaps".into(),
+            1.0,
+            4,
+        );
+    }
+    let mut gaps: Vec<(i32, i32)> = Vec::new();
+    for pair in ranges.windows(2) {
+        let (_, prev_end) = pair[0];
+        let (next_start, _) = pair[1];
+        if next_start - prev_end > 1 {
+            gaps.push((prev_end, next_start));
+        }
+    }
+    if gaps.is_empty() {
+        return graded(
+            "gaps",
+            "No unexplained gaps",
+            format!("{} dated roles form a continuous timeline", ranges.len()),
+            1.0,
+            4,
+        );
+    }
+    let detail = gaps
+        .iter()
+        .map(|(a, b)| format!("{a}–{b}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    graded(
+        "gaps",
+        "No unexplained gaps",
+        format!("gap(s) between roles: {detail} — add a line if it was a career break"),
+        1.0 - gaps.len() as f64 * 0.3,
+        4,
+    )
+}
+
 // ==================================================== BREVITY & STYLE
 
 /// Length: one page unless extensive experience or an advanced degree.
 fn check_length(word_count: usize, level: &Level) -> Check {
     let ratio = range_ratio(word_count, level.min_words, level.max_words);
+    let pages = ((word_count as f64 / 500.0).ceil() as usize).max(1);
+    let page_word = if pages == 1 { "page" } else { "pages" };
     let detail = if word_count < level.min_words {
-        format!("{word_count} words — below {}-{} for a {} resume", level.min_words, level.max_words, level.label)
+        format!(
+            "{word_count} words (~{pages} {page_word}) — below {}-{} for a {} resume",
+            level.min_words, level.max_words, level.label
+        )
     } else if word_count > level.max_words {
-        format!("{word_count} words — above {}-{} for a {} resume", level.min_words, level.max_words, level.label)
+        format!(
+            "{word_count} words (~{pages} {page_word}) — above {}-{} for a {} resume",
+            level.min_words, level.max_words, level.label
+        )
     } else {
-        format!("{word_count} words — inside {}-{} for a {} resume", level.min_words, level.max_words, level.label)
+        format!(
+            "{word_count} words (~{pages} {page_word}) — inside {}-{} for a {} resume",
+            level.min_words, level.max_words, level.label
+        )
     };
     graded("length", "One-page length", detail, ratio, 10)
 }
@@ -692,18 +963,180 @@ fn check_summary(lines: &[String], text: &str) -> Check {
     graded("summary", "Summary or profile", detail, ratio, 5)
 }
 
-/// Personal pronouns and filler ("team player", "hard-working").
-fn check_pronouns_filler(body: &str) -> Check {
+/// Personal pronouns: resume bullets should start with the action, not "I".
+fn check_pronouns(body: &str) -> Check {
     let pronouns = FIRST_PERSON_RE.find_iter(body).count();
-    let filler = count_hits(body, BUZZWORDS);
-    let ratio = 1.0 - pronouns as f64 * 0.12 - filler as f64 * 0.2;
-    let detail = match (pronouns, filler) {
-        (0, 0) => "no pronouns or filler branding".to_string(),
-        (p, 0) => format!("{p} first-person pronoun(s) — drop 'I/my/our'"),
-        (0, f) => format!("{f} filler phrase(s) like 'team player'/'hard-working' — replace with proof"),
-        (p, f) => format!("{p} pronoun(s) and {f} filler phrase(s) — replace both with evidence"),
+    let ratio = 1.0 - pronouns as f64 * 0.15;
+    let detail = if pronouns == 0 {
+        "no first-person pronouns".to_string()
+    } else {
+        format!("{pronouns} first-person pronoun(s) — drop 'I/my/our'")
     };
-    graded("pronouns-filler", "No pronouns or filler", detail, ratio, 6)
+    graded("pronouns", "No personal pronouns", detail, ratio, 4)
+}
+
+/// Buzzwords and clichés that claim a quality without evidence.
+fn check_buzzwords(body: &str) -> Check {
+    let hits: Vec<&str> = BUZZWORDS
+        .iter()
+        .filter(|b| body.contains(**b))
+        .copied()
+        .collect();
+    let ratio = 1.0 - hits.len() as f64 * 0.2;
+    let detail = if hits.is_empty() {
+        "no buzzwords or clichés".to_string()
+    } else {
+        format!(
+            "{} buzzword/cliché(s): {} — replace with proof",
+            hits.len(),
+            hits.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        )
+    };
+    graded("buzzwords", "No buzzwords or clichés", detail, ratio, 4)
+}
+
+/// Filler and vague quantifiers ("various", "multiple", "in order to").
+fn check_filler(body: &str) -> Check {
+    let tokens: Vec<&str> = body
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let vague = VAGUE_WORDS
+        .iter()
+        .filter(|v| tokens.iter().any(|t| t == *v))
+        .count();
+    let phrases = ["in order to", "a variety of", "as needed", "and so on"]
+        .iter()
+        .filter(|p| body.contains(**p))
+        .count();
+    let hits = vague + phrases;
+    let ratio = 1.0 - hits as f64 * 0.2;
+    let detail = if hits == 0 {
+        "no filler or vague quantifiers".to_string()
+    } else {
+        format!("{hits} filler phrase(s) — replace vague words with exact numbers")
+    };
+    graded("filler", "Filler & vague words", detail, ratio, 3)
+}
+
+/// Passive voice: "reports were prepared" hides who did the work.
+fn check_passive(bullets: &[String]) -> Check {
+    if bullets.is_empty() {
+        return graded("passive-voice", "Active voice", "no bullets found".into(), 0.0, 4);
+    }
+    let passive: Vec<String> = bullets
+        .iter()
+        .filter_map(|b| {
+            let lower = b.to_lowercase();
+            for m in PASSIVE_RE.find_iter(&lower) {
+                if !PASSIVE_ALLOW.iter().any(|a| m.as_str().starts_with(a)) {
+                    return Some(m.as_str().to_string());
+                }
+            }
+            None
+        })
+        .collect();
+    let ratio = 1.0 - passive.len() as f64 / bullets.len() as f64 * 0.7;
+    let detail = if passive.is_empty() {
+        "bullets use active voice".to_string()
+    } else {
+        format!(
+            "{} bullet(s) use passive voice (e.g. '{}') — lead with who did it",
+            passive.len(),
+            passive[0]
+        )
+    };
+    graded("passive-voice", "Active voice", detail, ratio, 4)
+}
+
+/// Punctuation consistency: all bullets end with a period or none do.
+fn check_punctuation(bullets: &[String]) -> Check {
+    if bullets.is_empty() {
+        return graded(
+            "punctuation",
+            "Punctuation consistency",
+            "no bullets found".into(),
+            0.0,
+            4,
+        );
+    }
+    let with_period = bullets
+        .iter()
+        .filter(|b| b.trim_end().ends_with('.'))
+        .count();
+    let without = bullets.len() - with_period;
+    let mixed = with_period >= 2 && without >= 2;
+    let double_spaces = bullets.iter().filter(|b| b.contains("  ")).count();
+    let mut ratio = 1.0;
+    let mut notes: Vec<String> = Vec::new();
+    if mixed {
+        ratio -= 0.4;
+        notes.push(format!(
+            "{with_period} bullets end with a period, {without} do not"
+        ));
+    }
+    if double_spaces > 0 {
+        ratio -= 0.2;
+        notes.push(format!("{double_spaces} bullet(s) contain double spaces"));
+    }
+    let detail = if notes.is_empty() {
+        "consistent punctuation; no double spaces".to_string()
+    } else {
+        format!("{} — pick one style", notes.join("; "))
+    };
+    graded("punctuation", "Punctuation consistency", detail, ratio, 4)
+}
+
+fn has_word_variant(tokens: &[String], stem: &str) -> bool {
+    tokens.iter().any(|t| {
+        if t == stem {
+            return true;
+        }
+        match t.strip_prefix(stem) {
+            Some(rest) => matches!(rest, "s" | "d" | "ed" | "ing" | "er" | "ers"),
+            None => false,
+        }
+    })
+}
+
+/// US/UK spelling consistency: "organize" and "organise" in the same resume.
+fn check_spelling_style(text: &str) -> Check {
+    let tokens: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .map(|w| w.to_string())
+        .collect();
+    let mixed: Vec<String> = SPELLING_PAIRS
+        .iter()
+        .filter(|(us, uk)| {
+            has_word_variant(&tokens, us) && has_word_variant(&tokens, uk)
+        })
+        .map(|(us, uk)| format!("{us}/{uk}"))
+        .collect();
+    let ratio = 1.0 - mixed.len() as f64 * 0.3;
+    let detail = if mixed.is_empty() {
+        "US/UK spelling is consistent".to_string()
+    } else {
+        format!("mixed US/UK spelling: {}", mixed.join(", "))
+    };
+    graded("spelling-style", "Spelling consistency", detail, ratio, 3)
+}
+
+/// Total bullet count: too many bullets dilutes the strongest material.
+fn check_total_bullets(bullets: &[String], level: &Level) -> Check {
+    let n = bullets.len();
+    if n == 0 {
+        return graded("total-bullets", "Total bullet count", "no bullets found".into(), 0.0, 3);
+    }
+    let (min, max) = match level.label {
+        "junior" => (4, 15),
+        "mid-level" => (6, 22),
+        _ => (8, 28),
+    };
+    let ratio = range_ratio(n, min, max);
+    let detail = format!("{n} bullets — {min}-{max} fits a {} resume", level.label);
+    graded("total-bullets", "Total bullet count", detail, ratio, 3)
 }
 
 /// Spelling: compact dictionary of common resume misspellings.
@@ -820,6 +1253,11 @@ fn check_layout(lines: &[String], meta: &DocMeta) -> Check {
             0.2,
             format!("{pipe_lines} table-like lines with '|' separators"),
         )
+    } else if meta.has_text_boxes {
+        (
+            0.2,
+            "text boxes detected — an ATS may skip or reorder their content".to_string(),
+        )
     } else if meta.has_images {
         (
             0.6,
@@ -875,6 +1313,160 @@ fn check_file_format(meta: &DocMeta, word_count: usize) -> Check {
     };
     let ratio = if word_count < 60 { ratio * 0.5 } else { ratio };
     graded("file-format", "Parseable file format", detail, ratio, 5)
+}
+
+fn header_pos(lines: &[String], candidates: &[&str]) -> Option<usize> {
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim().to_lowercase();
+        if t.len() >= 40 {
+            continue;
+        }
+        for c in candidates {
+            if t == *c || (t.starts_with(c) && t.len() - c.len() <= 4) {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+/// Section order: experience before education once past the first job.
+fn check_section_order(lines: &[String], years: usize) -> Check {
+    let exp = header_pos(
+        lines,
+        &["experience", "work experience", "professional experience", "employment history"],
+    );
+    let edu = header_pos(lines, &["education"]);
+    let (Some(exp), Some(edu)) = (exp, edu) else {
+        return graded(
+            "section-order",
+            "Section order",
+            "not enough standard headings to compare order".into(),
+            1.0,
+            4,
+        );
+    };
+    if years >= 3 && exp > edu {
+        return graded(
+            "section-order",
+            "Section order",
+            "Education appears before Experience — lead with experience after 3+ years".into(),
+            0.0,
+            4,
+        );
+    }
+    let detail = if years >= 3 {
+        "Experience appears before Education".to_string()
+    } else {
+        "section order fits an early-career resume".to_string()
+    };
+    graded("section-order", "Section order", detail, 1.0, 4)
+}
+
+/// Date format consistency: month-year, numeric and year-only styles mixed.
+fn check_date_formats(lines: &[String]) -> Check {
+    let mut styles: Vec<&str> = Vec::new();
+    for l in lines {
+        if !(is_role_header(l) || is_education_line(l)) || !YEAR_RE.is_match(l) {
+            continue;
+        }
+        if NUMERIC_DATE_RE.is_match(l) {
+            if !styles.contains(&"numeric") {
+                styles.push("numeric");
+            }
+        } else if MONTH_YEAR_RE.is_match(l) {
+            if !styles.contains(&"month-year") {
+                styles.push("month-year");
+            }
+        } else if YEAR_RANGE_RE.is_match(l) && !styles.contains(&"year-only") {
+            styles.push("year-only");
+        }
+    }
+    if styles.len() <= 1 {
+        let detail = if styles.is_empty() {
+            "no dated roles found".to_string()
+        } else {
+            format!("one date format used ({})", styles[0])
+        };
+        return graded("date-formats", "Date format consistency", detail, 1.0, 4);
+    }
+    let ratio = if styles.len() == 2 { 0.6 } else { 0.3 };
+    graded(
+        "date-formats",
+        "Date format consistency",
+        format!("mixed date formats: {} — pick one style", styles.join(", ")),
+        ratio,
+        4,
+    )
+}
+
+/// Personal details that add discrimination risk and no hiring value.
+fn check_personal_details(lines: &[String], body: &str) -> Check {
+    let mut hits: Vec<String> = PERSONAL_RE
+        .find_iter(body)
+        .map(|m| m.as_str().to_lowercase())
+        .collect();
+    if AGE_RE.is_match(body) {
+        hits.push("age".to_string());
+    }
+    if lines.iter().take(5).any(|l| STREET_RE.is_match(l)) {
+        hits.push("street address".to_string());
+    }
+    hits.sort();
+    hits.dedup();
+    let ratio = 1.0 - hits.len() as f64 * 0.35;
+    let detail = if hits.is_empty() {
+        "no date of birth, marital status or full address".to_string()
+    } else {
+        format!(
+            "remove personal details ({}) — discrimination risk, no hiring value",
+            hits.join(", ")
+        )
+    };
+    graded("personal-details", "No personal details", detail, ratio, 4)
+}
+
+/// Icons and emoji can be dropped by an ATS; plain text labels parse better.
+fn check_special_chars(text: &str) -> Check {
+    let hits: HashSet<&str> = SPECIAL_CHAR_RE
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .collect();
+    let n = hits.len();
+    let ratio = if n == 0 {
+        1.0
+    } else if n <= 2 {
+        0.6
+    } else {
+        0.2
+    };
+    let detail = if n == 0 {
+        "no icon fonts or emoji — plain text parses cleanly".to_string()
+    } else {
+        format!("{n} icon/symbol character(s) — spell out labels like 'email'/'phone'")
+    };
+    graded("special-chars", "Plain-text symbols", detail, ratio, 3)
+}
+
+/// Contact details in a DOCX header/footer are skipped by some parsers.
+fn check_header_footer(meta: &DocMeta) -> Check {
+    if meta.header_footer_contact {
+        graded(
+            "header-footer",
+            "Contact outside header/footer",
+            "contact details are in a DOCX header/footer — repeat them in the body".into(),
+            0.0,
+            3,
+        )
+    } else {
+        graded(
+            "header-footer",
+            "Contact outside header/footer",
+            "no contact details hidden in a header/footer".into(),
+            1.0,
+            3,
+        )
+    }
 }
 
 // ==================================================== JOB MATCH
@@ -1074,6 +1666,142 @@ fn check_related_terms(jt: &JobTarget, resume_lower: &str) -> Check {
     graded("related-terms", "Related terms", detail, 1.0, 5)
 }
 
+/// Crude suffix folding so "managed"/"management" and "testing"/"tested"
+/// compare as the same skill.
+fn stem_word(w: &str) -> &str {
+    for suf in ["ments", "ment", "ings", "ing", "ers", "er", "ed", "es", "s", "d"] {
+        if w.ends_with(suf) && w.len() > suf.len() + 3 {
+            return &w[..w.len() - suf.len()];
+        }
+    }
+    w
+}
+
+fn same_stem(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let sa = stem_word(a);
+    let sb = stem_word(b);
+    if sa == sb {
+        return true;
+    }
+    sa.len() >= 4 && sb.len() >= 4 && (sa.starts_with(sb) || sb.starts_with(sa))
+}
+
+/// Skills shown in the experience bullets, not only in a skills list.
+fn check_skills_in_experience(jt: &JobTarget, bullets: &[String]) -> Check {
+    if jt.matched.is_empty() {
+        return graded(
+            "skills-in-experience",
+            "Skills shown in experience",
+            "no matched skills to place in bullets".into(),
+            1.0,
+            4,
+        );
+    }
+    let bullet_tokens: HashSet<String> = tokenize(&bullets.join(" ")).into_iter().collect();
+    let in_bullets = jt
+        .matched
+        .iter()
+        .filter(|m| bullet_tokens.iter().any(|t| same_stem(t, m)))
+        .count();
+    let ratio = in_bullets as f64 / jt.matched.len() as f64 / 0.5;
+    graded(
+        "skills-in-experience",
+        "Skills shown in experience",
+        format!(
+            "{in_bullets}/{} matched skills also appear in your experience bullets",
+            jt.matched.len()
+        ),
+        ratio,
+        4,
+    )
+}
+
+/// Required qualifications should carry more weight than nice-to-haves.
+fn check_required_focus(job: &str, resume: &str) -> Check {
+    let resume_tokens: HashSet<String> = tokenize(resume).into_iter().collect();
+    let mut required: HashSet<String> = HashSet::new();
+    let mut preferred: HashSet<String> = HashSet::new();
+    let mut in_required = false;
+
+    for clause in job.split(|c: char| c == '.' || c == ';' || c == '\n' || c == ',') {
+        let lower = clause.to_lowercase();
+        if lower.contains("you will")
+            || lower.contains("responsibilities")
+            || lower.contains("benefits")
+            || lower.contains("about us")
+        {
+            in_required = false;
+        }
+        if lower.contains("requirement")
+            || lower.contains("required")
+            || lower.contains("must have")
+            || lower.contains("qualifications")
+            || lower.contains("what you")
+        {
+            in_required = true;
+        }
+        let is_preferred = lower.contains("preferred")
+            || lower.contains("nice to have")
+            || lower.contains("is a plus")
+            || lower.contains("bonus");
+        if is_preferred {
+            for t in tokenize(clause) {
+                preferred.insert(t);
+            }
+        } else if in_required {
+            for t in tokenize(clause) {
+                required.insert(t);
+            }
+        }
+    }
+    for t in &preferred {
+        required.remove(t);
+    }
+
+    if required.is_empty() && preferred.is_empty() {
+        return graded(
+            "required-focus",
+            "Required vs preferred",
+            "posting does not separate required and preferred skills".into(),
+            1.0,
+            4,
+        );
+    }
+    let req_hit = required.iter().filter(|t| resume_tokens.contains(*t)).count();
+    let pref_hit = preferred.iter().filter(|t| resume_tokens.contains(*t)).count();
+    let req_cov = if required.is_empty() {
+        1.0
+    } else {
+        req_hit as f64 / required.len() as f64
+    };
+    let pref_cov = if preferred.is_empty() {
+        1.0
+    } else {
+        pref_hit as f64 / preferred.len() as f64
+    };
+    let ratio = if preferred.is_empty() {
+        req_cov
+    } else {
+        req_cov * 0.8 + pref_cov * 0.2
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if !required.is_empty() {
+        parts.push(format!("{req_hit}/{} required covered", required.len()));
+    }
+    if !preferred.is_empty() {
+        parts.push(format!("{pref_hit}/{} preferred covered", preferred.len()));
+    }
+    let detail = if ratio >= 0.999 {
+        format!("{} — strong requirement coverage", parts.join(" · "))
+    } else {
+        parts.join(" · ")
+    };
+    graded("required-focus", "Required vs preferred", detail, ratio, 4)
+}
+
 // ---------------------------------------------------------------- job title
 
 fn extract_job_title(job: &str) -> Option<String> {
@@ -1133,6 +1861,8 @@ fn tokenize(s: &str) -> Vec<String> {
         "opportunity", "apply", "please", "send", "resume", "cv", "salary", "benefit", "office",
         "remote", "hybrid", "onsite", "full", "part", "time", "type", "equal", "employer",
         "diversity", "inclusion", "legal", "authorized", "sponsorship", "visa", "citizen", "perks",
+        "requirement", "requirements", "qualification", "qualifications", "preferred", "bonus",
+        "minimum", "skill", "skills", "excellent", "familiarity",
     ];
     s.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -1346,16 +2076,24 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         check_weak_phrases(&bullets),
         check_action_how_result(&bullets),
         check_verb_repetition(&bullets),
+        check_recent_metrics(&roles, &bullets),
+        check_repeated_words(&bullets),
     ];
 
     let brevity = vec![
         check_length(word_count, &level),
         check_bullet_length(&bullets),
         check_bullets_per_role(&roles, &bullets),
+        check_total_bullets(&bullets, &level),
         check_summary(&lines, text),
-        check_pronouns_filler(&body),
+        check_pronouns(&body),
+        check_buzzwords(&body),
+        check_filler(&body),
         check_spelling(text),
+        check_spelling_style(text),
         check_tense(&roles),
+        check_passive(&bullets),
+        check_punctuation(&bullets),
     ];
 
     let ats = vec![
@@ -1364,13 +2102,21 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
         check_layout(&lines, &meta),
         check_hidden_text(text, &bullets),
         check_file_format(&meta, word_count),
+        check_section_order(&lines, years),
+        check_date_formats(&lines),
+        check_personal_details(&lines, text),
+        check_special_chars(text),
+        check_header_footer(&meta),
     ];
 
     let competency = vec![
         check_leadership(&body),
         check_teamwork(&body),
         check_analytical(&body),
+        check_communication(&body),
+        check_initiative(&body),
         check_progression(text, &lines, &roles),
+        check_gaps(&lines),
     ];
 
     let jt = if has_job {
@@ -1387,6 +2133,8 @@ pub fn score_resume(text: &str, job_description: &str, meta: DocMeta) -> ScoreRe
             title_check,
             check_degree_years(job_description, text),
             check_related_terms(jt, &body),
+            check_skills_in_experience(jt, &bullets),
+            check_required_focus(job_description, text),
         ];
         (Some(job), title)
     } else {

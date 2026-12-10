@@ -1,0 +1,22 @@
+John Doe
+Email: john@example.com | Phone: 555-123-4567 | San Francisco, CA
+Date of Birth: 01/01/1990
+Marital Status: Single
+123 Main Street
+
+SUMMARY
+I am a hard-working team player and results-driven professional.
+
+EXPERIENCE
+Jan 2018 - 2019
+- I was responsible for various tasks and worked on multiple projects.
+- Reports were prepared by the team.
+01/2022 - Present
+- Helped with stuff and things.
+- Managed a team, but no numbers.
+
+EDUCATION
+B.S. Computer Science, 2019
+
+SKILLS
+Excel, communication

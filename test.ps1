@@ -54,9 +54,21 @@ $out = Join-Path $env:TEMP "rs-test.json"
 curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_description=@test-job.txt" -o $out | Out-Null
 $j = Get-Content $out -Raw | ConvertFrom-Json
 Check "score in 0..100" ($j.score -ge 0 -and $j.score -le 100) "($($j.score))"
+Check "fixture score in target band" ($j.score -ge 70 -and $j.score -le 95) "($($j.score))"
 Check "5 categories" ($j.categories.Count -eq 5) "($($j.categories.Count))"
 $checks = @($j.categories | ForEach-Object { $_.checks })
-Check "26 checks" ($checks.Count -eq 26) "($($checks.Count))"
+Check "44 checks" ($checks.Count -eq 44) "($($checks.Count))"
+$ids = @($checks | ForEach-Object { $_.id })
+$uniqueIds = @($ids | Select-Object -Unique)
+Check "check ids unique" ($uniqueIds.Count -eq $ids.Count) "($($uniqueIds.Count)/$($ids.Count))"
+$requiredIds = @(
+    "recent-metrics", "repeated-words", "skills-in-experience", "required-focus",
+    "section-order", "date-formats", "personal-details", "special-chars", "header-footer",
+    "total-bullets", "pronouns", "buzzwords", "filler", "spelling-style", "passive-voice",
+    "punctuation", "communication", "initiative", "gaps"
+)
+$missingIds = @($requiredIds | Where-Object { $ids -notcontains $_ })
+Check "Resume Worded properties covered" ($missingIds.Count -eq 0) "($($missingIds -join ', '))"
 Check "all earned <= max" (@($checks | Where-Object { $_.earned -gt $_.max }).Count -eq 0)
 $wsum = ($j.categories | Measure-Object -Property weight -Sum).Sum
 Check "weights sum to 100" ($wsum -eq 100) "($wsum)"
@@ -72,6 +84,8 @@ $out2 = Join-Path $env:TEMP "rs-test-nojd.json"
 curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -o $out2 | Out-Null
 $j2 = Get-Content $out2 -Raw | ConvertFrom-Json
 Check "4 groups without job description" ($j2.categories.Count -eq 4) "($($j2.categories.Count))"
+$checks2 = @($j2.categories | ForEach-Object { $_.checks })
+Check "37 checks without job description" ($checks2.Count -eq 37) "($($checks2.Count))"
 $w2 = ($j2.categories | Measure-Object -Property weight -Sum).Sum
 Check "weights sum to 100 without JD" ($w2 -eq 100) "($w2)"
 
@@ -83,6 +97,8 @@ curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_descrip
 $j3 = Get-Content $out3 -Raw | ConvertFrom-Json
 Check "regular mode ignores JD" ($j3.categories.Count -eq 4 -and $null -eq $j3.job_target) "($($j3.categories.Count) groups)"
 Check "regular mode labelled" ($j3.summary.mode -eq "regular") "($($j3.summary.mode))"
+$checks3 = @($j3.categories | ForEach-Object { $_.checks })
+Check "regular mode has 37 checks" ($checks3.Count -eq 37) "($($checks3.Count))"
 
 # job mode without a description is rejected
 $r = curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "mode=job" -w "|%{http_code}"
@@ -95,8 +111,6 @@ $j4 = Get-Content $out4 -Raw | ConvertFrom-Json
 Check "job mode applies job match" ($j4.categories.Count -eq 5 -and $j4.summary.mode -eq "job") "($($j4.categories.Count) groups)"
 Check "model agent off without key" ($j.agent_available -eq $false)
 Check "local rewrite agent noted" ($j.agent_note -match "local") "($($j.agent_note))"
-
-# no API key is set: every flagged line must still get a rewritten version
 $fixLines = @($j.lines | Where-Object { $_.status -eq "fix" })
 $withRewrite = @($fixLines | Where-Object { $_.ai_rewrite })
 Check "local rewrites without API" ($fixLines.Count -gt 0 -and $withRewrite.Count -eq $fixLines.Count) "$($withRewrite.Count)/$($fixLines.Count) rewritten"
@@ -110,6 +124,18 @@ Check "rewrites drop first person" ($noPerson.Count -eq 0)
 # relevancy must not be inflated: matched+missing reflects real keyword overlap
 $rel = $j.job_target.relevancy
 Check "relevancy in sane range" ($rel -ge 0 -and $rel -le 100) "($rel%)"
+
+Write-Host ""
+Write-Host "== negative fixture: a weak resume must be flagged ==" -ForegroundColor Cyan
+$outBad = Join-Path $env:TEMP "rs-test-bad.json"
+curl.exe -s -X POST "$base/api/score" -F "file=@test-bad.txt" -o $outBad | Out-Null
+$jb = Get-Content $outBad -Raw | ConvertFrom-Json
+Check "weak resume scores low" ($jb.score -lt 70) "($($jb.score))"
+$badChecks = @($jb.categories | ForEach-Object { $_.checks })
+foreach ($id in @("personal-details", "date-formats", "passive-voice", "buzzwords", "filler", "gaps", "recent-metrics")) {
+    $c = @($badChecks | Where-Object { $_.id -eq $id })[0]
+    Check "flags $id" ($null -ne $c -and -not $c.passed) "($($c.earned)/$($c.max))"
+}
 
 Write-Host ""
 Write-Host "== error handling ==" -ForegroundColor Cyan
