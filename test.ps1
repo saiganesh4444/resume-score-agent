@@ -54,15 +54,26 @@ $out = Join-Path $env:TEMP "rs-test.json"
 curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -F "job_description=@test-job.txt" -o $out | Out-Null
 $j = Get-Content $out -Raw | ConvertFrom-Json
 Check "score in 0..100" ($j.score -ge 0 -and $j.score -le 100) "($($j.score))"
-Check "6 categories" ($j.categories.Count -eq 6) "($($j.categories.Count))"
+Check "5 categories" ($j.categories.Count -eq 5) "($($j.categories.Count))"
 $checks = @($j.categories | ForEach-Object { $_.checks })
-Check "30 checks" ($checks.Count -eq 30) "($($checks.Count))"
+Check "26 checks" ($checks.Count -eq 26) "($($checks.Count))"
 Check "all earned <= max" (@($checks | Where-Object { $_.earned -gt $_.max }).Count -eq 0)
 $wsum = ($j.categories | Measure-Object -Property weight -Sum).Sum
 Check "weights sum to 100" ($wsum -eq 100) "($wsum)"
+$groupNames = ($j.categories | ForEach-Object { $_.label }) -join ", "
+Check "impact + job match + ATS groups" ($groupNames -match "Impact" -and $groupNames -match "Job match" -and $groupNames -match "ATS") "($groupNames)"
 Check "line items present" ($j.lines.Count -gt 0) "($($j.lines.Count))"
 Check "job relevancy computed" ($null -ne $j.job_target) "($($j.job_target.relevancy))"
+Check "job match group present" (@($j.categories | Where-Object { $_.key -eq "job-match" }).Count -eq 1)
 Check "missing keywords listed" ($j.job_target.missing.Count -gt 0) "($($j.job_target.missing.Count))"
+
+# without a job description the 25 job-match points must be redistributed
+$out2 = Join-Path $env:TEMP "rs-test-nojd.json"
+curl.exe -s -X POST "$base/api/score" -F "file=@test-resume.txt" -o $out2 | Out-Null
+$j2 = Get-Content $out2 -Raw | ConvertFrom-Json
+Check "4 groups without job description" ($j2.categories.Count -eq 4) "($($j2.categories.Count))"
+$w2 = ($j2.categories | Measure-Object -Property weight -Sum).Sum
+Check "weights sum to 100 without JD" ($w2 -eq 100) "($w2)"
 Check "model agent off without key" ($j.agent_available -eq $false)
 Check "local rewrite agent noted" ($j.agent_note -match "local") "($($j.agent_note))"
 

@@ -34,6 +34,7 @@ fn bad_request(msg: impl Into<String>) -> (StatusCode, String) {
 
 async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResponse>, (StatusCode, String)> {
     let mut text = String::new();
+    let mut meta = score::DocMeta::default();
     let mut job_description = String::new();
 
     while let Some(field) = multipart
@@ -52,14 +53,17 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
                 if data.len() > MAX_UPLOAD_BYTES {
                     return Err((StatusCode::PAYLOAD_TOO_LARGE, "file exceeds 5 MB".into()));
                 }
-                text = parse::extract_text(&file_name, &data)
+                let parsed = parse::parse_document(&file_name, &data)
                     .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+                text = parsed.text;
+                meta = parsed.meta;
             }
             "text" => {
                 text = field
                     .text()
                     .await
                     .map_err(|e| bad_request(format!("could not read text: {e}")))?;
+                meta = score::DocMeta::default();
             }
             "job_description" => {
                 job_description = field
@@ -77,7 +81,7 @@ async fn score_handler(mut multipart: Multipart) -> Result<Json<score::ScoreResp
         ));
     }
 
-    let mut response = score::score_resume(&text, &job_description.trim());
+    let mut response = score::score_resume(&text, job_description.trim(), meta);
 
     // Rewrite pass. Preferred: model agent (cloud key or local Ollama endpoint).
     // Fallback: the deterministic local agent, which always runs — so every

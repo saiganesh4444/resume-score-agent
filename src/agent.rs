@@ -87,6 +87,16 @@ const VAGUE_DROP: &[&str] = &["various ", "several ", "multiple ", "many ", "som
 /// Leading first-person forms stripped before anything else.
 const FIRST_PERSON: &[&str] = &["i was ", "i am ", "i ", "i've ", "my ", "we were ", "we ", "our "];
 
+/// Sentence-style openers that are prose, not resume bullets. Rewriting them
+/// would produce nonsense ("Owned Are hiring a Senior Product Manager…").
+const PROSE_OPENERS: &[&str] = &[
+    "are", "is", "was", "were", "will", "would", "have", "has", "had", "can", "could", "should",
+    "must", "may", "might", "do", "does", "did", "the", "a", "an", "this", "that", "these",
+    "those", "you", "we", "they", "it", "with", "and", "or", "to", "for", "in", "on", "at", "by",
+    "as", "which", "who", "when", "where", "while", "including", "requirements",
+    "responsibilities", "qualifications",
+];
+
 /// Fallback verb when a line needs an action-verb opening and none is present.
 fn fallback_verb(text: &str) -> &'static str {
     let t = text.to_lowercase();
@@ -176,6 +186,9 @@ pub fn local_rewrite(line: &LineItem) -> Option<String> {
         .to_lowercase();
     let known_verb = crate::score::is_power_verb(&first);
     if !known_verb {
+        if PROSE_OPENERS.contains(&first.as_str()) {
+            return None; // prose paragraph, not a bullet — leave it to the report
+        }
         let verb = fallback_verb(&s);
         // drop a dangling leading preposition so "Led with engineering…" reads right
         let trimmed = s

@@ -7,19 +7,20 @@ plus an **optional AI rewrite agent** that rewrites your flagged bullet points.
 ## Features
 
 - **Drag & drop upload** — PDF, DOCX or TXT (max 5 MB), or paste text
-- **0–100 weighted score** across 6 categories, **30 graded checks** with
+- **0–100 weighted score** across 5 groups, **26 graded checks** with
   partial credit (a check can earn `7/10` instead of a flat pass/fail):
 
-  | Category | Weight | What it checks |
+  | Group | Weight | What it checks |
   |---|---|---|
-  | Contact details | 10 | name, email, phone, LinkedIn |
-  | Length & depth | 15 | **level-based word range** (junior 350–550, mid 400–700, senior 450–750), 8–30 bullets, bullet length, substance |
-  | Structure & sections | 15 | Experience/Education/Skills headings, dates, bullet markers, **unnecessary sections** (objective, references, hobbies…) |
-  | Bullet impact | 25 | quantification %, power-verb openings, weak phrases, first-person, vague scope words, active voice, concision |
-  | Wording & repetition | 15 | **buzzwords**, repeated bullet openers, near-duplicate bullets, filler adverbs |
-  | ATS & readability | 20 | clean characters, spacing, repeated words, sentence length, URL bloat |
+  | Impact | 30 | quantified results, power-verb first word, weak duty phrases, action + how + result structure, repeated opening verbs |
+  | Job match | 25 | must-have skills (highest ATS weight), exact posting wording, job-title match, degree/years, synonym map (`JS`↔`JavaScript`) |
+  | ATS readability | 20 | plain-text contact info, standard headings, single-column layout (tables/images detected from the file), hidden-text/stuffing, parseable format |
+  | Brevity & style | 15 | seniority-aware one-page length, 10–25 word bullets, 3–6 bullets per role, summary, pronouns/filler, spelling, tense consistency |
+  | Competency & progression | 10 | leadership, teamwork, analytical evidence, promotions/growing scope/timeline |
 
-  The overall score is the weighted average of the category scores, so it moves
+  Without a job description the 25 job-match points are redistributed across the
+  other groups proportionally (**40 / 27 / 20 / 13**), so every score is out of 100.
+  The overall score is the weighted average of the group scores, so it moves
   smoothly and each fix shows exactly how many points it is worth.
 - **Line-by-line review** — every bullet flagged ✓ strong / ⚑ fix, with the named
   reason and a concrete suggestion
@@ -68,7 +69,7 @@ suggestion is computed by the deterministic engine.
 ```
 src/main.rs    axum server: POST /api/score (multipart) + static frontend
 src/parse.rs   PDF (pdf-extract) and DOCX (zip + XML) text extraction
-src/score.rs   deterministic engine: 30 graded checks + line analysis + keywords
+src/score.rs   deterministic engine: 26 graded checks + line analysis + keywords
 src/agent.rs   optional OpenAI-compatible rewrite agent (rules-only fallback)
 static/        drag-and-drop frontend, scanning animation, score report
 ```

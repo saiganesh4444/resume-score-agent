@@ -2,7 +2,7 @@
 name = "resume-score-agent"
 version = "0.1.0"
 edition = "2021"
-description = "Resume score checker: deterministic 30+ recruiter checks plus an optional AI rewrite agent"
+description = "Resume score checker: deterministic 26-check engine plus an optional AI rewrite agent"
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
